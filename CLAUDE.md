@@ -107,6 +107,49 @@ Componentes UI reutilizables en `src/design-system/`:
 - `SelectableCard` — card seleccionable con check
 - `QuantityCard` — card con control de cantidad (+/−)
 - `ActionButton` / `ActionBar` — botones de acción con icono
+- `PageContainer` — contenedor estándar de página (600px; `wide` = 1000px)
+- `WizardShell` — shell de los flujos full-screen (header + contenido + footer)
+
+---
+
+## Contrato Responsive (mobile / desktop)
+
+### Breakpoints
+- **`md` (900px) es el único breakpoint estructural.** Mobile: `< 900px`. Desktop: `>= 900px`.
+- **`sm` (600px)** queda solo para micro-adaptaciones internas de un componente (tipografía, flechas de un strip, densidad). Nunca para decidir la estructura de una página.
+- **`lg` no se usa.**
+
+### Shell
+- **Mobile:** AppBar con hamburguesa, Drawer temporal con overlay y BottomNav.
+- **Desktop:** AppBar sin hamburguesa, Drawer permanente de 280px y sin BottomNav. El contenido arranca a la derecha del drawer.
+- `Layout` es el único que conoce `DRAWER_WIDTH`, `APPBAR_HEIGHT` y `BOTTOM_NAV_SPACE`. Los tokens viven en `src/design-system/layoutTokens.js`.
+- La decisión estructural se toma con `useIsDesktop()` (`src/hooks/useIsDesktop.js`).
+
+### Arquetipos de página
+| Arquetipo | Shell | Ancho | Estado |
+|---|---|---|---|
+| Página estándar | `Layout` + `PageContainer` | 600px | Base |
+| Página ancha | `Layout` + `PageContainer wide` | 1000px | Nutrientes y Perfil |
+| Flujo full-screen | Propio (`WizardShell`) | Igual en ambos | Actual |
+
+- **Desktop = misma información, más aire.** No se duplica una página para desktop.
+- Una variante desktop real solo se permite si:
+  1. aporta densidad (tabla/grid),
+  2. vive en un componente explícito (`CronogramaDesktop`),
+  3. se decide en el límite de la página, no dentro de cada card.
+- Los wizards full-screen hoy se mantienen iguales en ambos modos. **Pendiente:** versión nativa desktop como sheet/modal centrado.
+
+### Reglas
+- Prohibido `window.innerWidth` y medidas en `vw` para contenido de página. Se usa el ancho del contenedor (ver `useCarouselWidth`).
+- Ninguna página define offsets del drawer ni alturas de barras.
+- Toda medida compartida va a `layoutTokens.js`; no hay números mágicos.
+- Si una página necesita algo distinto en desktop, se crea un componente `*Desktop` y se elige en el page boundary.
+
+### QA visual mínimo
+- 390px (mobile chico), 768px (tablet), 900px (cambio de modo), 1280px (desktop).
+- Estados: drawer abierto/cerrado, ítem activo, scroll largo, safe-area iOS.
+
+---
 
 ## Services Layer
 
@@ -232,6 +275,11 @@ de los `potVolume` de las plantas en cultivo.
    Pendiente cuando se retome: normalizar toda escritura a `YYYY-MM-DD`, centralizar
    parseo/formato en un helper único y limpiar valores ISO legacy (`new Date(v)` +
    componentes locales). **Decisión del usuario: por ahora queda de lado.**
+
+7. **Wizards full-screen pendientes de shell.** `CrearNutriente` y `CrearInsecticida`
+   ya usan `WizardShell`. El resto sigue con su `Box` fijo propio. Próximo paso:
+   migrarlos de a poco y, cuando se decida, implementar la variante nativa desktop
+   (sheet/modal centrado) dentro del mismo shell.
 
 ### Problemas resueltos (referencia histórica)
 

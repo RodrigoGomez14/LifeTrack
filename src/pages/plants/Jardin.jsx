@@ -15,7 +15,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import ParkOutlinedIcon from "@mui/icons-material/ParkOutlined";
 import Layout from "../../components/layout/Layout";
-import { DashedAddCard, AnimatedGroup, AnimatedItem } from "../../design-system";
+import { DashedAddCard, AnimatedGroup, AnimatedItem, PageContainer } from "../../design-system";
 import { useStore } from "../../store";
 import { PlantRow, PlantCard } from "../../components/plants/PlantShared";
 import { isGrowingPlant, isHarvestedPlant } from "../../components/plants/plantsHelpers";
@@ -115,7 +115,7 @@ const Jardin = () => {
 
   return (
     <Layout title="Plantas">
-      <Box sx={{ maxWidth: 600, mx: 'auto', p: 2, pb: 8 }}>
+      <PageContainer>
         <Tabs
           value={tab}
           onChange={(e, v) => setTab(v)}
@@ -259,7 +259,7 @@ const Jardin = () => {
             )}
           </>
         )}
-      </Box>
+      </PageContainer>
     </Layout>
   );
 };

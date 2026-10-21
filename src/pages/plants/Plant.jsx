@@ -2,7 +2,6 @@ import React, { useState, useMemo, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import Swal from 'sweetalert2';
 import { Box, Typography, Card, alpha, Popover, Grid, CardContent, Avatar } from "@mui/material";
-import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import WaterDropIcon from '@mui/icons-material/WaterDrop';
 import BugReportIcon from '@mui/icons-material/BugReport';
@@ -15,8 +14,9 @@ import FlashOnIcon from '@mui/icons-material/FlashOn';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import MonitorWeightIcon from '@mui/icons-material/MonitorWeight';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
-import { AnimatedGroup, AnimatedItem } from "../../design-system";
+import { AnimatedGroup, AnimatedItem, PageContainer } from "../../design-system";
 import Layout from "../../components/layout/Layout";
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { useStore } from "../../store";
 import { updatePlant } from "../../services/plants";
 import { checkSearch } from "../../utils";
@@ -33,7 +33,7 @@ const Plant = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const theme = useTheme();
-  const isDesktop = useMediaQuery(theme.breakpoints.up('sm'));
+  const isDesktop = useIsDesktop();
 
   const plant = useMemo(() => {
     const id = checkSearch(location.search);
@@ -225,7 +225,7 @@ const Plant = () => {
   return (
     <Layout title={plant.name || 'Planta'} showBack onBack={() => navigate('/plantas')}>
       {!isDesktop && weekStripNode}
-      <Box sx={{ maxWidth: 600, mx: 'auto', p: 2, pt: isDesktop ? 2 : 1, display: 'flex', flexDirection: 'column', gap: 2, pb: 8 }}>
+      <PageContainer sx={{ pt: isDesktop ? 2 : 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
         {isDesktop && weekStripNode}
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mr: 1, alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
           {stageTimeline.filter(s => s.started).map((s, i) => (
@@ -500,7 +500,7 @@ const Plant = () => {
           </>
           </AnimatedItem>
         )}
-      </Box>
+      </PageContainer>
 
       {showProfilePhotoSelector && (
         <PlantProfilePhotoDialog open={showProfilePhotoSelector} onClose={() => setShowProfilePhotoSelector(false)} plant={plant} onSelect={handleSetProfilePhoto} />

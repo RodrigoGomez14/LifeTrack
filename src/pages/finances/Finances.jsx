@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import {
   Box,
   CircularProgress,
@@ -7,6 +7,8 @@ import { motion, useMotionValue, animate } from 'framer-motion';
 import { useStore } from '../../store';
 import { formatAmount, getMonthName } from '../../utils';
 import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
+import { useCarouselWidth } from '../../hooks/useCarouselWidth';
 import MonthNav from '../../components/shared/MonthNav';
 import FinancesMonthSummary from '../../components/finances/FinancesMonthSummary';
 import FinancesTransactionsList from '../../components/finances/FinancesTransactionsList';
@@ -46,7 +48,7 @@ const calcMonthlyData = (financesNode, dataType, year, month, dollarRateVenta) =
 };
 
 const Panel = ({ monthlyData, monthlyTrendsData, userData, dataType, selectedYear, selectedMonth, dollarRate }) => (
-  <Box sx={{ maxWidth: 600, mx: 'auto', width: '100%' }}>
+  <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto', width: '100%' }}>
     <AnimatedGroup>
       <AnimatedItem>
         <FinancesMonthSummary monthlyData={monthlyData} monthlyTrendsData={monthlyTrendsData} dataType={dataType} selectedYear={selectedYear} selectedMonth={selectedMonth} dollarRate={dollarRate} userData={userData} />
@@ -71,14 +73,9 @@ export const FinancesPage = ({ dataType, title }) => {
   const isDragging = useRef(false);
   const animatingRef = useRef(false);
 
-  const [panelW, setPanelW] = useState(typeof window !== 'undefined' ? window.innerWidth : 375);
-  useEffect(() => { const cb = () => setPanelW(window.innerWidth); window.addEventListener('resize', cb); return () => window.removeEventListener('resize', cb); }, []);
-
-  const panelWRef = useRef(panelW);
-  useEffect(() => { panelWRef.current = panelW; }, [panelW]);
-
+  const { containerRef, width: panelW, widthRef: panelWRef } = useCarouselWidth();
   const panX = useMotionValue(-panelW);
-  useEffect(() => { panX.set(-panelW); }, [panelW, panX]);
+  useLayoutEffect(() => { panX.set(-panelW); }, [panelW, panX]);
 
   const [monthlyTrendsData, setMonthlyTrendsData] = useState({ months: [], expenses: [], incomes: [], balance: [] });
   useEffect(() => {
@@ -198,7 +195,7 @@ export const FinancesPage = ({ dataType, title }) => {
     >
       <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={dNext} />
 
-      <Box sx={{ overflow: 'hidden' }}>
+      <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
         <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
           <Box sx={{ minWidth: panelW }}>
             <Panel monthlyData={prevMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={pY} selectedMonth={pM} dollarRate={dollarRate} />

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -20,6 +20,8 @@ import Layout from '../../components/layout/Layout';
 import MonthNav from '../../components/shared/MonthNav';
 import { DashedAddCard, AnimatedGroup, AnimatedItem } from '../../design-system';
 import { useStore } from '../../store';
+import { useCarouselWidth } from '../../hooks/useCarouselWidth';
+import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
 
 const MONTH_NAMES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 
@@ -84,7 +86,7 @@ const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTx
   const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
 
   return (
-    <Box sx={{ maxWidth: 600, mx: 'auto', width: '100%' }}>
+    <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto', width: '100%' }}>
       <AnimatedGroup skipEnter sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {/* 1. Card principal de resumen */}
         {transactions.length > 0 && (
@@ -201,14 +203,9 @@ const Exchanges = () => {
   const isDragging = useRef(false);
   const animatingRef = useRef(false);
 
-  const [panelW, setPanelW] = useState(typeof window !== 'undefined' ? window.innerWidth : 375);
-  useEffect(() => { const cb = () => setPanelW(window.innerWidth); window.addEventListener('resize', cb); return () => window.removeEventListener('resize', cb); }, []);
-
-  const panelWRef = useRef(panelW);
-  useEffect(() => { panelWRef.current = panelW; }, [panelW]);
-
+  const { containerRef, width: panelW, widthRef: panelWRef } = useCarouselWidth();
   const panX = useMotionValue(-panelW);
-  useEffect(() => { panX.set(-panelW); }, [panelW, panX]);
+  useLayoutEffect(() => { panX.set(-panelW); }, [panelW, panX]);
 
   const pM = selectedMonth === 1 ? 12 : selectedMonth - 1;
   const pY = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
@@ -310,7 +307,7 @@ const Exchanges = () => {
       >
         <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={disabledNext} />
 
-        <Box sx={{ overflow: 'hidden', pt: 1.5 }}>
+        <Box ref={containerRef} sx={{ overflow: 'hidden', pt: 1.5 }}>
           <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
             <Box sx={{ minWidth: panelW }}>
               <ExchangeMonthPanel monthData={prevMD} selectedYear={pY} selectedMonth={pM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />

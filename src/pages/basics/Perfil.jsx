@@ -1,21 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme, alpha } from '@mui/material/styles';
-import useMediaQuery from '@mui/material/useMediaQuery';
 import { useStore } from '../../store';
 import { useAuth } from '../../hooks/useAuth';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 import Layout from '../../components/layout/Layout';
 import {
-  Container,
   Grid,
   Paper,
   Typography,
   Avatar,
   Box,
-  Divider,
   Button,
-  Card,
-  CardContent,
   Stack,
   Chip,
   Tab,
@@ -23,10 +19,9 @@ import {
   IconButton,
   CircularProgress,
   LinearProgress,
-  Alert,
-  Tooltip
+  Alert
 } from '@mui/material';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 
 // Iconos
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
@@ -38,23 +33,19 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import CategoryIcon from '@mui/icons-material/Category';
-import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import PaletteIcon from '@mui/icons-material/Palette';
 import BarChartIcon from '@mui/icons-material/BarChart';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 import DateRangeIcon from '@mui/icons-material/DateRange';
 import SettingsIcon from '@mui/icons-material/Settings';
 import CheckIcon from '@mui/icons-material/Check';
-import CloseIcon from '@mui/icons-material/Close';
 
 const Perfil = () => {
   const theme = useTheme();
   const { userData } = useStore();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const isTablet = useMediaQuery(theme.breakpoints.down('lg'));
+  const isDesktop = useIsDesktop();
   
   // Estados
   const [activeTab, setActiveTab] = useState(0);
@@ -809,7 +800,7 @@ const Perfil = () => {
 
   return (
     <Layout title="Mi Perfil">
-      <Container maxWidth="lg" sx={{ py: 4 }}>
+      <PageContainer wide sx={{ py: 4 }}>
         {loading ? (
           <Box sx={{ textAlign: 'center', py: 5 }}>
             <CircularProgress />
@@ -823,8 +814,8 @@ const Perfil = () => {
               <Tabs 
                 value={activeTab} 
                 onChange={handleTabChange} 
-                variant={isMobile ? "fullWidth" : "standard"}
-                centered={!isMobile}
+                variant={isDesktop ? 'standard' : 'fullWidth'}
+                centered={isDesktop}
                 sx={{ 
                   '& .MuiTab-root': {
                     fontWeight: 'medium',
@@ -857,7 +848,7 @@ const Perfil = () => {
             {activeTab === 1 && renderStatsTab()}
           </>
         )}
-      </Container>
+      </PageContainer>
     </Layout>
   );
 };

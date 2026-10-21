@@ -1,9 +1,10 @@
 import React from 'react';
 import Layout from '../../components/layout/Layout';
 import HabitDetail from '../../components/habits/HabitDetail';
-import { Box, Typography, Button } from '@mui/material';
+import { Typography, Button } from '@mui/material';
 import { useParams, useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { PageContainer } from '../../design-system';
 
 const HabitDetailPage = () => {
   const { habitId } = useParams();
@@ -15,7 +16,7 @@ const HabitDetailPage = () => {
   if (!habitId) {
     return (
       <Layout title="Detalle del Hábito" showBack onBack={handleBack}>
-        <Box sx={{ maxWidth: 600, mx: 'auto', p: 2, py: 8, textAlign: 'center' }}>
+        <PageContainer sx={{ py: 8, textAlign: 'center' }}>
           <Typography variant="h6" fontWeight={700} gutterBottom>
             Hábito no encontrado
           </Typography>
@@ -30,16 +31,16 @@ const HabitDetailPage = () => {
           >
             Volver a Hábitos
           </Button>
-        </Box>
+        </PageContainer>
       </Layout>
     );
   }
 
   return (
     <Layout title="Detalle del Hábito" showBack onBack={handleBack}>
-      <Box sx={{ maxWidth: 600, mx: 'auto', p: 2, pb: 8 }}>
+      <PageContainer>
         <HabitDetail habitId={habitId} />
-      </Box>
+      </PageContainer>
     </Layout>
   );
 };

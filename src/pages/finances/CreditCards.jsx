@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import { Box } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import { motion, useMotionValue, animate } from 'framer-motion';
@@ -13,6 +13,8 @@ import {
 } from '../../components/finances/creditCardsHelpers';
 import MonthNav from '../../components/shared/MonthNav';
 import TarjetasListView from '../../components/finances/TarjetasListView';
+import { useCarouselWidth } from '../../hooks/useCarouselWidth';
+import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
 
 const DAYS_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -87,14 +89,9 @@ const CreditCards = () => {
   const isDragging = useRef(false);
   const animatingRef = useRef(false);
 
-  const [panelW, setPanelW] = useState(typeof window !== 'undefined' ? window.innerWidth : 375);
-  useEffect(() => { const cb = () => setPanelW(window.innerWidth); window.addEventListener('resize', cb); return () => window.removeEventListener('resize', cb); }, []);
-
-  const panelWRef = useRef(panelW);
-  useEffect(() => { panelWRef.current = panelW; }, [panelW]);
-
+  const { containerRef, width: panelW, widthRef: panelWRef } = useCarouselWidth();
   const panX = useMotionValue(-panelW);
-  useEffect(() => { panX.set(-panelW); }, [panelW, panX]);
+  useLayoutEffect(() => { panX.set(-panelW); }, [panelW, panX]);
 
   const pM = selectedMonth === 1 ? 12 : selectedMonth - 1;
   const pY = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
@@ -216,16 +213,16 @@ const CreditCards = () => {
       <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={isNextDisabled} />
 
       <Box onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-        <Box sx={{ overflow: 'hidden' }}>
+        <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
           <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
             <Box sx={{ minWidth: panelW, py: 2 }}>
-              <Box sx={{ maxWidth: 600, mx: 'auto' }}>{renderList(prevData, pY, pM)}</Box>
+              <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(prevData, pY, pM)}</Box>
             </Box>
             <Box sx={{ minWidth: panelW, py: 2 }}>
-              <Box sx={{ maxWidth: 600, mx: 'auto' }}>{renderList(curData, selectedYear, selectedMonth)}</Box>
+              <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(curData, selectedYear, selectedMonth)}</Box>
             </Box>
             <Box sx={{ minWidth: panelW, py: 2 }}>
-              <Box sx={{ maxWidth: 600, mx: 'auto' }}>{renderList(nextData, nY, nM)}</Box>
+              <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(nextData, nY, nM)}</Box>
             </Box>
           </motion.div>
         </Box>

@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import AppBar from './AppBar';
 import Drawer from './Drawer';
-import MiniDrawerRail from './MiniDrawerRail';
 import BottomNav from './BottomNav';
-
-// Alto de la BottomNav mobile: contenido base + safe-area (iOS).
-const BOTTOM_NAV_SPACE = 'calc(62px + env(safe-area-inset-bottom, 0px))';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
+import {
+  APPBAR_HEIGHT,
+  BOTTOM_NAV_SPACE,
+  DRAWER_WIDTH,
+} from '../../design-system/layoutTokens';
 
 const Layout = ({ children, title, showBack, onBack }) => {
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
   const [openDrawer, setOpenDrawer] = useState(false);
 
   const toggleDrawer = () => setOpenDrawer((v) => !v);
+
+  // Al pasar a desktop el drawer deja de ser temporal: cerramos el estado mobile
+  // para que no reaparezca abierto si se vuelve a un ancho chico.
+  useEffect(() => {
+    if (isDesktop) setOpenDrawer(false);
+  }, [isDesktop]);
 
   // El "+" global abre el wizard directamente en modo Gasto.
   // El toggle del paso 1 permite cambiar a Ingreso sin salir del flujo.
@@ -23,15 +32,15 @@ const Layout = ({ children, title, showBack, onBack }) => {
     <>
       <AppBar toggleDrawer={toggleDrawer} title={title} showBack={showBack} onBack={onBack} />
       <Drawer open={openDrawer} toggleDrawer={toggleDrawer} />
-      <MiniDrawerRail onQuickAdd={goToNewExpense} />
-      {/* pt compensa el alto del AppBar fijo (56 mobile / 64 desktop).
-          pb compensa la BottomNav mobile para que no tape el final del contenido. */}
+      {/* pt compensa el alto del AppBar fijo.
+          pb compensa la BottomNav mobile para que no tape el final del contenido.
+          ml reserva el ancho del drawer permanente en desktop. */}
       <Box
         sx={{
-          pt: { xs: '56px', sm: '64px' },
+          pt: APPBAR_HEIGHT,
           pb: { xs: BOTTOM_NAV_SPACE, md: 0 },
           minHeight: '100vh',
-          ml: { md: '56px' },
+          ml: { md: `${DRAWER_WIDTH}px` },
           position: 'relative',
         }}
       >

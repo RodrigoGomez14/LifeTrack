@@ -17,7 +17,7 @@ import Layout from '../../components/layout/Layout';
 import { useStore } from '../../store';
 import { formatAmount } from '../../utils';
 import { removeFund } from '../../services/savings';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 
 const SUMMARY = [
   { label: 'ARS', value: (s) => formatAmount(s.savingsARS), icon: AttachMoneyIcon, color: (t) => t.palette.info.main },
@@ -55,7 +55,7 @@ const Savings = () => {
 
   return (
     <Layout title="Ahorros">
-      <Box sx={{ maxWidth: 600, mx: 'auto', p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <PageContainer sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {/* Summary cards */}
         <AnimatedGroup sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.5 }}>
           {SUMMARY.map((item) => {
@@ -165,7 +165,7 @@ const Savings = () => {
           <MenuItem onClick={openEdit}>Editar fondo</MenuItem>
           <MenuItem onClick={handleDelete} sx={{ color: theme.palette.error.main }}>Eliminar fondo</MenuItem>
         </Menu>
-      </Box>
+      </PageContainer>
     </Layout>
   );
 };

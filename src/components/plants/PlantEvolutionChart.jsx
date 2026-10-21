@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useCallback } from 'react';
 import Chart from 'react-apexcharts';
-import { Box, Typography, useTheme, useMediaQuery } from '@mui/material';
+import { Box, useTheme, useMediaQuery } from '@mui/material';
 import { parseDateToTimestamp } from './plantsHelpers';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -327,8 +327,7 @@ const PlantEvolutionChartInner = ({ plant, stageRanges, timeline, theme, isDeskt
   return (
     <Box sx={{
       mt: 1,
-      width: isDesktop ? '90vw' : '95vw',
-      ml: isDesktop ? 'calc(50% - 45vw)' : 'calc(50% - 47.5vw)',
+      width: '100%',
       '& .apexcharts-tooltip': {
         background: `${theme.palette.background.default} !important`,
         color: `${theme.palette.text.primary} !important`,

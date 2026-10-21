@@ -18,6 +18,7 @@ import HelpOutlineOutlinedIcon from '@mui/icons-material/HelpOutlineOutlined';
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { APPBAR_HEIGHT, DRAWER_WIDTH } from '../../design-system/layoutTokens';
 
 const AppBar = ({ toggleDrawer, title, showBack, onBack }) => {
   const theme = useTheme();
@@ -42,8 +43,8 @@ const AppBar = ({ toggleDrawer, title, showBack, onBack }) => {
         boxShadow: 'none',
         border: 'none',
         outline: 'none',
-        ml: { md: '56px' },
-        width: { md: 'calc(100% - 56px)' },
+        ml: { md: `${DRAWER_WIDTH}px` },
+        width: { md: `calc(100% - ${DRAWER_WIDTH}px)` },
       }}
     >
       <Box
@@ -51,7 +52,7 @@ const AppBar = ({ toggleDrawer, title, showBack, onBack }) => {
           display: 'grid',
           gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
-          minHeight: { xs: 56, sm: 64 },
+          minHeight: APPBAR_HEIGHT,
           px: { xs: 1, sm: 2 },
         }}
       >
@@ -70,6 +71,7 @@ const AppBar = ({ toggleDrawer, title, showBack, onBack }) => {
               onClick={toggleDrawer}
               size="small"
               sx={{
+                display: { xs: 'inline-flex', md: 'none' },
                 color: theme.palette.primary.light,
                 '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.12) },
               }}

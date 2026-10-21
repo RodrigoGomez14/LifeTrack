@@ -8,7 +8,7 @@ import { useStore } from '../../store';
 import { useAuth } from '../../hooks/useAuth';
 import { getMonthName } from '../../utils';
 import { getCardClosingDates, filterAndSortBillingPeriodTransactions, parseFlexibleDate } from '../../components/finances/creditCardsHelpers';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 import BirthdayOverlay from '../../components/home/BirthdayOverlay';
 import QuickActions from '../../components/home/QuickActions';
 import FinancesSnapshot from '../../components/home/FinancesSnapshot';
@@ -236,7 +236,7 @@ const Home = () => {
 
   return (
     <Layout title="Home">
-      <Box sx={{ maxWidth: 600, mx: 'auto', p: 2 }}>
+      <PageContainer>
         <Box sx={{ mb: 2.5 }}>
           <Typography variant="h5" fontWeight={800}>{displayName ? `Hola, ${displayName}!` : 'Panel de control'}</Typography>
           <Typography variant="caption" color="text.secondary">{todayLabel}</Typography>
@@ -294,7 +294,7 @@ const Home = () => {
             />
           </AnimatedItem>
         </AnimatedGroup>
-      </Box>
+      </PageContainer>
       {isBirthday && !alreadySeen && (
         <BirthdayOverlay onDismiss={() => sessionStorage.setItem('bdaySeen', todayDDMM)} />
       )}

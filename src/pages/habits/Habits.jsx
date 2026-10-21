@@ -10,7 +10,7 @@ import {
   getWeekRange,
   shouldShowHabitForDate,
 } from '../../components/habits/habitsHelpers';
-import { AnimatedItem, DashedAddCard } from '../../design-system';
+import { AnimatedItem, DashedAddCard, PageContainer } from '../../design-system';
 import WeekStrip from '../../components/plants/WeekStrip';
 import HabitsSummaryCards from '../../components/habits/HabitsSummaryCards';
 import HabitsDayCard from '../../components/habits/HabitsDayCard';
@@ -388,16 +388,11 @@ const Habits = () => {
 
   return (
     <Layout title="Hábitos">
-      <Box
+      <PageContainer
         sx={{
-          maxWidth: 600,
-          mx: 'auto',
-          p: 2,
-          pb: 8,
           display: 'flex',
           flexDirection: 'column',
           gap: 2,
-          width: '100%',
         }}
       >
         <Tabs
@@ -460,7 +455,7 @@ const Habits = () => {
             onCreate={() => navigate('/NuevoHabito')}
           />
         )}
-      </Box>
+      </PageContainer>
     </Layout>
   );
 };

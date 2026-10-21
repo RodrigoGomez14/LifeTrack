@@ -16,7 +16,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import { uploadProfilePhoto, uploadBackup } from '../../services/storage';
 import Layout from '../../components/layout/Layout';
-import { SectionCard, LoadingOverlay, AnimatedGroup, AnimatedItem } from '../../design-system';
+import { SectionCard, LoadingOverlay, AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 import { useStore } from '../../store';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -232,7 +232,8 @@ const Configuracion = () => {
 
   return (
     <Layout title="Configuración">
-      <AnimatedGroup sx={{ maxWidth: 600, mx: 'auto', p: 2, pb: 8, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+      <PageContainer>
+      <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
 
         {/* ── PERFIL ── */}
         <AnimatedItem>
@@ -381,6 +382,7 @@ const Configuracion = () => {
         </Button>
 
       </AnimatedGroup>
+      </PageContainer>
 
       <Dialog open={!!deleteNotifDialog} onClose={() => setDeleteNotifDialog(null)}>
         <DialogTitle>¿Eliminar notificación?</DialogTitle>

@@ -5,19 +5,12 @@ import {
 import { useTheme } from '@mui/material/styles';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
-import CreditCardIcon from '@mui/icons-material/CreditCard';
-import CurrencyExchangeIcon from '@mui/icons-material/CurrencyExchange';
-import SavingsIcon from '@mui/icons-material/Savings';
-import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import NatureIcon from '@mui/icons-material/Nature';
-import ScienceIcon from '@mui/icons-material/Science';
 import SettingsIcon from '@mui/icons-material/Settings';
-import BackupIcon from '@mui/icons-material/Backup';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import Layout from '../../components/layout/Layout';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 
 const SECTIONS = [
   {
@@ -99,7 +92,8 @@ const Ayuda = () => {
 
   return (
     <Layout title="Ayuda">
-      <AnimatedGroup sx={{ maxWidth: 600, mx: 'auto', p: 2, pb: 8, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <PageContainer>
+      <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {SECTIONS.map((section) => {
           const isOpen = expanded === section.id;
           return (
@@ -155,6 +149,7 @@ const Ayuda = () => {
           );
         })}
       </AnimatedGroup>
+      </PageContainer>
     </Layout>
   );
 };

@@ -14,8 +14,7 @@ import {
   Divider,
   Chip,
   Button,
-  Stack,
-  useMediaQuery
+  Stack
 } from '@mui/material';
 import { AnimatedGroup, AnimatedItem } from '../../design-system';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -38,7 +37,6 @@ const TransactionsTabs = ({ data, type }) => {
   const currentYear = currentDate.getFullYear();
   const [viewMode, setViewMode] = useState('chart'); // 'chart' or 'table'
   const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   
   // Comprobación para asegurar que el año actual existe en los datos
   const [yearTabValue, setYearTabValue] = useState(

@@ -5,7 +5,6 @@ import {
   alpha, Collapse, IconButton, Menu, MenuItem,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import useMediaQuery from '@mui/material/useMediaQuery';
 import { Reorder, useDragControls } from 'framer-motion';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
@@ -15,10 +14,12 @@ import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import Layout from '../../components/layout/Layout';
 import { useStore } from '../../store';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 import {
   setPlanNutrient, removePlanNutrient, setPlanParam, removeNutriente, reorderNutrientes,
 } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, DashedAddCard, GhostStatCard } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, DashedAddCard, GhostStatCard, PageContainer } from '../../design-system';
+import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
 import CronogramaTable from '../../components/plants/CronogramaTable';
 import { sortNutrientsByOrder } from '../../components/plants/plantsHelpers';
 import { useReorder } from '../../components/plants/useReorder';
@@ -133,7 +134,7 @@ const Nutrientes = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const { userData } = useStore();
-  const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
+  const isDesktop = useIsDesktop();
   const [tab, setTab] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
   const [menuAnchor, setMenuAnchor] = useState(null);
@@ -184,7 +185,7 @@ const Nutrientes = () => {
 
   return (
     <Layout title="Nutrientes & Insecticidas">
-      <Box sx={{ maxWidth: { xs: 600, md: 1000 }, mx: 'auto', p: 2, pb: 8, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <PageContainer wide sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Tabs
           value={tab}
           onChange={(e, v) => { setTab(v); setExpandedId(null); }}
@@ -197,7 +198,7 @@ const Nutrientes = () => {
         </Tabs>
 
         {/* Resumen ghost */}
-        <AnimatedGroup sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, maxWidth: 600, width: '100%', mx: 'auto' }}>
+        <AnimatedGroup sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, maxWidth: PAGE_MAX_WIDTH, width: '100%', mx: 'auto' }}>
           <AnimatedItem>
             <GhostStatCard icon={ScienceIcon} label="NUTRIENTES" value={nutrientes.length} color="success" />
           </AnimatedItem>
@@ -337,7 +338,7 @@ const Nutrientes = () => {
             Agregar dosis
           </MenuItem>
         </Menu>
-      </Box>
+      </PageContainer>
     </Layout>
   );
 };

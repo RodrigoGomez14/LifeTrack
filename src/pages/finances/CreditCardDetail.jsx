@@ -5,7 +5,7 @@ import {
   Snackbar, Alert, Menu, MenuItem, TextField, InputAdornment, Stack, Collapse,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import SearchIcon from '@mui/icons-material/Search';
 import CreditCardIcon from '@mui/icons-material/CreditCard';
@@ -249,7 +249,8 @@ const CreditCardDetail = () => {
         onMonthChange={setSelectedMonth}
         disabledNext={nextDisabled}
       />
-      <AnimatedGroup sx={{ maxWidth: 600, mx: 'auto', p: 2, display: 'flex', flexDirection: 'column', gap: 1.5, position: 'relative' }}>
+      <PageContainer>
+      <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, position: 'relative' }}>
 
         {/* Summary card */}
         <AnimatedItem>
@@ -529,6 +530,7 @@ const CreditCardDetail = () => {
           </AnimatedGroup>
         )}
       </AnimatedGroup>
+      </PageContainer>
 
       <CreditCardDatesDialog
         open={datesDialogOpen}

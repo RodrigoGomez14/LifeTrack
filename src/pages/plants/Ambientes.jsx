@@ -7,7 +7,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
 import Layout from '../../components/layout/Layout';
 import { useStore } from '../../store';
-import { AnimatedGroup, AnimatedItem, DashedAddCard } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, DashedAddCard, PageContainer } from '../../design-system';
 import { addAmbiente, updateAmbiente, removeAmbiente } from '../../services/plants';
 import { isHarvestedPlant } from '../../components/plants/plantsHelpers';
 import AmbienteForm from '../../components/plants/AmbienteForm';
@@ -56,7 +56,7 @@ const Ambientes = () => {
 
   return (
     <Layout title="Ambientes" showBack onBack={() => navigate('/plantas')}>
-      <Box sx={{ maxWidth: 600, mx: 'auto', p: 2, pb: 8, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <PageContainer sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {ambientes.length === 0 ? (
           <AnimatedItem>
             <Box sx={{ textAlign: 'center', py: 6 }}>
@@ -141,7 +141,7 @@ const Ambientes = () => {
             onClick={openCreate}
           />
         </AnimatedItem>
-      </Box>
+      </PageContainer>
 
       <AmbienteForm
         open={formOpen}

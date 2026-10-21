@@ -1,18 +1,16 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Typography, IconButton, TextField, Button, Snackbar, Alert,
+  Typography, TextField, Button, Snackbar, Alert,
 } from '@mui/material';
-import { useTheme } from '@mui/material/styles';
-import CloseIcon from '@mui/icons-material/Close';
 import { addNutriente } from '../../services/plants';
 import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
 
 const COLOR = '#4CAF50';
 
 const CrearNutriente = () => {
-  const theme = useTheme();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -53,14 +51,12 @@ const CrearNutriente = () => {
   }
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-        <Box sx={{ width: 36 }} />
-        <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'center' }}>Crear Nutriente</Typography>
-        <IconButton onClick={() => navigate(-1)} size="small" sx={{ color: 'text.secondary' }}><CloseIcon /></IconButton>
-      </Box>
-
-      <Box sx={{ flex: 1, overflow: 'auto', px: 3, pt: 2 }}>
+    <>
+      <WizardShell
+        title="Crear Nutriente"
+        onClose={() => navigate(-1)}
+        footer={<WizardFooter label="Guardar Nutriente" disabled={!canSubmit} onClick={handleSubmit} loading={submitting} color={COLOR} />}
+      >
         <AnimatedGroup>
           <AnimatedItem>
             <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>
@@ -80,14 +76,12 @@ const CrearNutriente = () => {
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }} />
           </AnimatedItem>
         </AnimatedGroup>
-      </Box>
-
-      <WizardFooter label="Guardar Nutriente" disabled={!canSubmit} onClick={handleSubmit} loading={submitting} color={COLOR} />
+      </WizardShell>
 
       <Snackbar open={!!snack} autoHideDuration={3000} onClose={() => setSnack('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" variant="filled" onClose={() => setSnack('')} sx={{ borderRadius: 2 }}>{snack}</Alert>
       </Snackbar>
-    </Box>
+    </>
   );
 };
 

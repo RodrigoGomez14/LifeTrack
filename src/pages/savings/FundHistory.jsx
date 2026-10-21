@@ -12,7 +12,7 @@ import Layout from '../../components/layout/Layout';
 import MonthNav from '../../components/shared/MonthNav';
 import { useStore } from '../../store';
 import { formatAmount } from '../../utils';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
 
 const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
@@ -120,7 +120,7 @@ const FundHistory = () => {
   if (!fund) {
     return (
       <Layout title="Historial del Fondo" showBack onBack={() => navigate('/ahorros')}>
-        <Box sx={{ maxWidth: 600, mx: 'auto', p: 2 }}>
+        <PageContainer>
           <Card elevation={0} sx={{ borderRadius: 3, p: 4, textAlign: 'center', border: `1px dashed ${alpha(COLOR, 0.2)}`, bgcolor: alpha(COLOR, 0.04) }}>
             <Avatar sx={{ bgcolor: alpha(COLOR, 0.12), color: COLOR, width: 56, height: 56, mx: 'auto', mb: 1.5 }}>
               <SwapHorizIcon fontSize="medium" />
@@ -130,7 +130,7 @@ const FundHistory = () => {
               El fondo que buscas no existe o ha sido eliminado.
             </Typography>
           </Card>
-        </Box>
+        </PageContainer>
       </Layout>
     );
   }
@@ -139,7 +139,8 @@ const FundHistory = () => {
     <Layout title={`Historial - ${fund.name}`} showBack onBack={() => navigate('/ahorros')}>
       <MonthNav year={selectedYear} month={selectedMonth} onYearChange={setSelectedYear} onMonthChange={setSelectedMonth} disabledNext={disabledNext} />
 
-      <AnimatedGroup sx={{ maxWidth: 600, mx: 'auto', p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <PageContainer>
+        <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {/* Fund header */}
         <AnimatedItem>
           <Card elevation={0} sx={cardSx}>
@@ -271,6 +272,7 @@ const FundHistory = () => {
           </AnimatedItem>
         )}
       </AnimatedGroup>
+      </PageContainer>
     </Layout>
   );
 };

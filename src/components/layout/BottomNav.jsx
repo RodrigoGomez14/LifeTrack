@@ -2,21 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, ButtonBase, Typography, alpha } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { Link, useLocation } from 'react-router-dom';
-import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
-import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import AddIcon from '@mui/icons-material/Add';
-import CannabisIcon from '../icons/CannabisIcon';
 import { isItemActive } from './navUtils';
-
-const FINANCE_PATHS = ['/gastos', '/ingresos', '/tarjetas', '/tarjeta', '/exchanges', '/exchange', '/ahorros'];
-
-const NAV_ITEMS = [
-  { path: '/', label: 'Home', Icon: HomeOutlinedIcon },
-  { path: '/gastos', label: 'Finanzas', Icon: AccountBalanceWalletOutlinedIcon, matchPaths: FINANCE_PATHS },
-  { path: '/plantas', label: 'Plantas', Icon: CannabisIcon },
-  { path: '/Habitos', label: 'Hábitos', Icon: CheckCircleOutlineIcon },
-];
+import { MOBILE_TABS } from './navigation';
+import { BOTTOM_NAV_HEIGHT } from '../../design-system/layoutTokens';
 
 /**
  * Barra de navegación inferior (solo mobile). El botón central "+" abre el
@@ -95,7 +84,7 @@ const BottomNav = ({ onQuickAdd }) => {
         right: 0,
         bottom: 0,
         zIndex: theme.zIndex.appBar,
-        height: 'calc(62px + env(safe-area-inset-bottom, 0px))',
+        height: `calc(${BOTTOM_NAV_HEIGHT}px + env(safe-area-inset-bottom, 0px))`,
         pb: 'env(safe-area-inset-bottom, 0px)',
       }}
     >
@@ -146,8 +135,8 @@ const BottomNav = ({ onQuickAdd }) => {
         </Box>
       )}
 
-      {renderTab(NAV_ITEMS[0])}
-      {renderTab(NAV_ITEMS[1])}
+      {renderTab(MOBILE_TABS[0])}
+      {renderTab(MOBILE_TABS[1])}
 
       {/* Botón central apoyado en la muesca */}
       <Box sx={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', justifyContent: 'center' }}>
@@ -172,8 +161,8 @@ const BottomNav = ({ onQuickAdd }) => {
         </ButtonBase>
       </Box>
 
-      {renderTab(NAV_ITEMS[2])}
-      {renderTab(NAV_ITEMS[3])}
+      {renderTab(MOBILE_TABS[2])}
+      {renderTab(MOBILE_TABS[3])}
     </Box>
   );
 };
