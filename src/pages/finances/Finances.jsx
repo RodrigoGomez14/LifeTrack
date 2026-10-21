@@ -12,6 +12,8 @@ import { useCarouselWidth } from '../../hooks/useCarouselWidth';
 import MonthNav from '../../components/shared/MonthNav';
 import FinancesMonthSummary from '../../components/finances/FinancesMonthSummary';
 import FinancesTransactionsList from '../../components/finances/FinancesTransactionsList';
+import FinancesDesktop from '../../components/finances/FinancesDesktop';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 
 const calcMonthlyData = (financesNode, dataType, year, month, dollarRateVenta) => {
   const monthData = financesNode?.[dataType]?.[year]?.months?.[month];
@@ -64,6 +66,7 @@ const Panel = ({ monthlyData, monthlyTrendsData, userData, dataType, selectedYea
 
 export const FinancesPage = ({ dataType, title }) => {
   const { userData, dollarRate } = useStore();
+  const isDesktop = useIsDesktop();
 
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -111,6 +114,8 @@ export const FinancesPage = ({ dataType, title }) => {
   const dNext = nxtY > today.getFullYear() || (nxtY === today.getFullYear() && nxtM > today.getMonth() + 1);
 
   const handleMonthChange = (m) => {
+    // En desktop no usamos el carrusel: el mes cambia directo.
+    if (isDesktop) { setSelectedMonth(m); return; }
     if (animatingRef.current) { setSelectedMonth(m); return; }
     const dir = m > selectedMonth ? 1 : -1;
     const target = dir > 0 ? -panelWRef.current * 2 : 0;
@@ -123,6 +128,7 @@ export const FinancesPage = ({ dataType, title }) => {
   };
 
   const handleYearChange = (y) => {
+    if (isDesktop) { setSelectedYear(y); return; }
     if (animatingRef.current) { setSelectedYear(y); return; }
     const dir = y > selectedYear ? 1 : -1;
     const target = dir > 0 ? -panelWRef.current * 2 : 0;
@@ -195,19 +201,32 @@ export const FinancesPage = ({ dataType, title }) => {
     >
       <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={dNext} />
 
-      <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
-        <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
-          <Box sx={{ minWidth: panelW }}>
-            <Panel monthlyData={prevMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={pY} selectedMonth={pM} dollarRate={dollarRate} />
-          </Box>
-          <Box sx={{ minWidth: panelW }}>
-            <Panel monthlyData={cur} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={selectedYear} selectedMonth={selectedMonth} dollarRate={dollarRate} />
-          </Box>
-          <Box sx={{ minWidth: panelW }}>
-            <Panel monthlyData={nextMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={nY} selectedMonth={nM} dollarRate={dollarRate} />
-          </Box>
-        </motion.div>
-      </Box>
+      {isDesktop ? (
+        <FinancesDesktop
+          monthlyData={cur}
+          prevMonthlyData={prevMD}
+          monthlyTrendsData={monthlyTrendsData}
+          dataType={dataType}
+          selectedYear={selectedYear}
+          selectedMonth={selectedMonth}
+          dollarRate={dollarRate}
+          userData={userData}
+        />
+      ) : (
+        <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
+          <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
+            <Box sx={{ minWidth: panelW }}>
+              <Panel monthlyData={prevMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={pY} selectedMonth={pM} dollarRate={dollarRate} />
+            </Box>
+            <Box sx={{ minWidth: panelW }}>
+              <Panel monthlyData={cur} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={selectedYear} selectedMonth={selectedMonth} dollarRate={dollarRate} />
+            </Box>
+            <Box sx={{ minWidth: panelW }}>
+              <Panel monthlyData={nextMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={nY} selectedMonth={nM} dollarRate={dollarRate} />
+            </Box>
+          </motion.div>
+        </Box>
+      )}
     </Box>
   );
 };

@@ -9,3 +9,7 @@ export { default as LoadingOverlay } from './LoadingOverlay';
 export { default as AnimatedSuccess } from './AnimatedSuccess';
 export { AnimatedGroup, AnimatedItem } from './AnimatedCard';
 export { PageContainer } from './PageContainer';
+export { KpiTile } from './KpiTile';
+export { InsightRow } from './InsightRow';
+export { ChartCard } from './ChartCard';
+export { default as DistributionChart } from './DistributionChart';

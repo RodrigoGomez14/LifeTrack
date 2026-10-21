@@ -6,10 +6,10 @@ import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents';
 import TodayIcon from '@mui/icons-material/Today';
 
-const HabitsSummaryCards = ({ loading, stats }) => {
+const HabitsSummaryCards = ({ loading, stats, columns = '1fr 1fr' }) => {
   if (loading) {
     return (
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: columns, gap: 1.5 }}>
         {[1, 2, 3, 4].map((item) => (
           <Skeleton key={item} variant="rectangular" height={104} sx={{ borderRadius: 2 }} />
         ))}
@@ -57,7 +57,7 @@ const HabitsSummaryCards = ({ loading, stats }) => {
   ];
 
   return (
-    <AnimatedGroup sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+    <AnimatedGroup sx={{ display: 'grid', gridTemplateColumns: columns, gap: 1.5 }}>
       {items.map((item) => (
         <AnimatedItem key={item.key}>
           <GhostStatCard icon={item.icon} label={item.label} value={item.value} sub={item.sub} color={item.color} />

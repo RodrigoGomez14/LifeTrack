@@ -1,6 +1,10 @@
 // Helpers puros para el módulo de tarjetas de crédito.
 // No dependen de hooks, theme ni state de React.
 
+import { getMonthName } from '../../utils';
+
+const DAYS_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
 // Identifica el tipo visual de tarjeta a partir del nombre.
 export function getCardType(name = '') {
   const lower = name.toLowerCase();
@@ -19,6 +23,19 @@ export function getCardLabel(cardType) {
   if (cardType === 'visa') return 'VISA';
   if (cardType === 'mastercard') return 'MASTER';
   return 'CARD';
+}
+
+export function getShortClosingDate(dates, year, month) {
+  if (!dates) return null;
+  const d = new Date(year, month - 1, dates.closingDay);
+  return `${DAYS_SHORT[d.getDay()]} ${dates.closingDay} ${getMonthName(month).substring(0, 3)}`;
+}
+
+export function getShortDueDate(dates, year, month) {
+  if (!dates) return null;
+  const dueYear = (month === 12 && dates.dueMonth === 1) ? year + 1 : year;
+  const d = new Date(dueYear, dates.dueMonth - 1, dates.dueDay);
+  return `${DAYS_SHORT[d.getDay()]} ${dates.dueDay} ${getMonthName(dates.dueMonth).substring(0, 3)}`;
 }
 
 // Quita el sufijo "- Cuota XX/YY" de una descripción para obtener la descripción base
@@ -331,6 +348,8 @@ export function buildPaymentUpdates({
   numberOfPayments,
   paymentDates,
   paymentAmounts,
+  totalPaid,
+  installmentCount,
   dollarRateVenta,
   currentSavings,
   expenseKeys, // Array<string> con length = numberOfPayments
@@ -343,6 +362,8 @@ export function buildPaymentUpdates({
 
   updates[`creditCardPayments/${paymentMonthKey}`] = {
     amount: roundedAmount,
+    totalPaid: totalPaid ?? roundedAmount,
+    installmentCount: installmentCount ?? numberOfPayments,
     date: firstFormatted,
     description: `Pago total de tarjetas - ${monthName} ${selectedYear}`,
     paymentDate: nowIso,

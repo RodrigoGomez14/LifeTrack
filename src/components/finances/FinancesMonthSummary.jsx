@@ -16,14 +16,8 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import { formatAmount, getMonthName } from '../../utils';
 import { getCategoryIcon } from './financesHelpers';
+import { getMonthKpis } from './financesMetrics';
 import { AnimatedItem } from '../../design-system';
-
-const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
-const todayIfCurrent = (year, month) => {
-  const t = new Date();
-  if (year === t.getFullYear() && month === t.getMonth() + 1) return t.getDate();
-  return daysInMonth(year, month);
-};
 
 const FinancesMonthSummary = ({
   monthlyData,
@@ -39,53 +33,18 @@ const FinancesMonthSummary = ({
   const accent = isExpense ? theme.palette.error.main : theme.palette.success.main;
   const accentDark = isExpense ? theme.palette.error.dark : theme.palette.success.dark;
 
-  // Total del mes (suma de categorías efectivas, mismo cálculo que monthlyData)
-  const total = monthlyData
-    ? Object.values(monthlyData.categoryData || {}).reduce((sum, cat) => sum + cat.total, 0)
-    : 0;
-  const totalUSD = total / (dollarRate?.venta || 1);
-
-  // Transacciones visibles del mes
-  const txCount = monthlyData?.data
-    ? monthlyData.data.filter((t) => !t.hiddenFromList && !t.excludeFromTotal && !t.isFutureTransaction).length
-    : 0;
-
-  // Promedio por día (usa el día actual si es el mes en curso, sino los días del mes completos)
-  const days = Math.max(1, todayIfCurrent(selectedYear, selectedMonth));
-  const avgPerDay = total / days;
-
-  // Vs mes anterior — proporcional al mismo día del mes
-  const prevIndex = selectedMonth - 2;
-  let prevAmount = 0;
-  if (prevIndex >= 0) {
-    const arr = isExpense ? monthlyTrendsData?.expenses : monthlyTrendsData?.incomes;
-    prevAmount = arr?.[prevIndex] || 0;
-  }
-  // Si es el mes actual, ajustar el mes anterior al mismo día para una comparación justa
-  const now = new Date();
-  const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
-  if (isCurrentMonth && prevAmount > 0) {
-    const dayOfMonth = now.getDate();
-    const pM = selectedMonth === 1 ? 12 : selectedMonth - 1;
-    const pY = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
-    const pMonthData = userData?.finances?.[dataType]?.[pY]?.months?.[pM];
-    if (pMonthData?.data && Array.isArray(pMonthData.data)) {
-      prevAmount = pMonthData.data
-        .filter((tx) => {
-          if (!tx.date || tx.excludeFromTotal) return false;
-          const parts = tx.date.split('/').map(Number);
-          return parts.length === 3 && parts[0] <= dayOfMonth;
-        })
-        .reduce((s, tx) => s + (tx.amount || 0) - (tx.refundAmount || 0), 0);
-    }
-  }
-  const percentChange = prevAmount > 0 ? ((total - prevAmount) / prevAmount) * 100 : null;
-
-  // Top 3 categorías
-  const top3 = (monthlyData?.sortedCategories || []).slice(0, 3);
-
   // Datos todavía no calculados (useEffect no corrió aún)
   if (!monthlyData) return null;
+
+  const { total, totalUSD, txCount, avgPerDay, percentChange, topCategories } = getMonthKpis({
+    monthlyData,
+    monthlyTrendsData,
+    dataType,
+    selectedYear,
+    selectedMonth,
+    dollarRate,
+    userData,
+  });
 
   // Estado vacío
   if (total === 0) {
@@ -225,7 +184,7 @@ const FinancesMonthSummary = ({
           TOP CATEGORÍAS
         </Typography>
         <Stack spacing={1.75}>
-          {top3.map(([catName, catData]) => (
+          {topCategories.map(([catName, catData]) => (
             <Box key={catName}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
                   <Avatar

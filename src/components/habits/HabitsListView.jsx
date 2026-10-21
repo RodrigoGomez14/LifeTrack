@@ -25,7 +25,7 @@ import {
   getFrequencyText,
 } from './habitsHelpers';
 
-const HabitsListView = ({ habits, completedHabits, onOpen, onEdit, onCreate }) => {
+const HabitsListView = ({ habits, completedHabits, onOpen, onEdit, onCreate, grid = false }) => {
   const theme = useTheme();
   const [search, setSearch] = useState('');
 
@@ -116,7 +116,7 @@ const HabitsListView = ({ habits, completedHabits, onOpen, onEdit, onCreate }) =
           </Typography>
         </Box>
       ) : (
-        <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <AnimatedGroup sx={{ display: grid ? 'grid' : 'flex', gridTemplateColumns: grid ? 'repeat(2, 1fr)' : undefined, flexDirection: grid ? undefined : 'column', gap: 1.5 }}>
           {filtered.map((habit) => {
             const stats = calculateStats(habit);
             const diffColor = getDifficultyColor(habit.difficulty || 1);

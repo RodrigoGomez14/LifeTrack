@@ -15,11 +15,13 @@ import WeekStrip from '../../components/plants/WeekStrip';
 import HabitsSummaryCards from '../../components/habits/HabitsSummaryCards';
 import HabitsDayCard from '../../components/habits/HabitsDayCard';
 import HabitsListView from '../../components/habits/HabitsListView';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 
 const Habits = () => {
   const { userData } = useStore();
   const theme = useTheme();
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
 
   const [tab, setTab] = useState(0);
   const [currentWeek, setCurrentWeek] = useState(new Date());
@@ -389,6 +391,7 @@ const Habits = () => {
   return (
     <Layout title="Hábitos">
       <PageContainer
+        wide
         sx={{
           display: 'flex',
           flexDirection: 'column',
@@ -410,7 +413,7 @@ const Habits = () => {
 
         {tab === 0 && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <HabitsSummaryCards loading={loading} stats={stats} />
+            <HabitsSummaryCards loading={loading} stats={stats} columns={isDesktop ? 'repeat(4, 1fr)' : '1fr 1fr'} />
 
             <Box
               sx={{
@@ -453,6 +456,7 @@ const Habits = () => {
             onOpen={(habitId) => navigate(`/DetalleHabito/${habitId}`)}
             onEdit={(habitId) => navigate(`/DetalleHabito/${habitId}`, { state: { openEdit: true } })}
             onCreate={() => navigate('/NuevoHabito')}
+            grid={isDesktop}
           />
         )}
       </PageContainer>

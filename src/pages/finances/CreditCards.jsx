@@ -13,7 +13,9 @@ import {
 } from '../../components/finances/creditCardsHelpers';
 import MonthNav from '../../components/shared/MonthNav';
 import TarjetasListView from '../../components/finances/TarjetasListView';
+import CreditCardsDesktop from '../../components/finances/CreditCardsDesktop';
 import { useCarouselWidth } from '../../hooks/useCarouselWidth';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
 
 const DAYS_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -69,12 +71,23 @@ const computeMonth = (userData, cards, year, month, rate) => {
   const isCardPaid = (cardId) => { if (!cardId) return false; return !!userData?.creditCards?.[cardId]?.payments?.[monthKey]; };
   const areCardsActuallyPaid = () => { if (userData?.creditCardPayments?.[monthKey]) return true; if (cards.length === 0) return true; const w = cards.filter((c) => getCardTotal(c.id) > 0); if (w.length === 0) return true; return w.every((c) => isCardPaid(c.id)); };
 
-  return { cards, cardSummaryDates, getCardTotal, getCardTotalNativeUSD, displayTotal, isCardPaid, areCardsActuallyPaid };
+  const todayDay = today.getDate();
+  const isPastClosing = cards.some((card) => {
+    const total = getCardTotal(card.id);
+    const dates = cardSummaryDates[card.id];
+    if (total <= 0 || !dates) return false;
+    if (isPastMonth) return true;
+    return todayDay >= dates.closingDay;
+  });
+  const showPaymentButton = isPastClosing && !areCardsActuallyPaid() && displayTotal > 0;
+
+  return { cards, cardSummaryDates, cardTransactions: allCardTransactions, getCardTotal, getCardTotalNativeUSD, displayTotal, isCardPaid, showPaymentButton };
 };
 
 const CreditCards = () => {
   const { userData, dollarRate } = useStore();
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
 
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -113,6 +126,7 @@ const CreditCards = () => {
   );
 
   const handleMonthChange = (m) => {
+    if (isDesktop) { setSelectedMonth(m); return; }
     if (animatingRef.current) return;
     const dir = m > selectedMonth ? 1 : -1;
     const target = dir > 0 ? -panelWRef.current * 2 : 0;
@@ -125,6 +139,7 @@ const CreditCards = () => {
   };
 
   const handleYearChange = (y) => {
+    if (isDesktop) { setSelectedYear(y); return; }
     if (animatingRef.current) { setSelectedYear(y); return; }
     const dir = y > selectedYear ? 1 : -1;
     const target = dir > 0 ? -panelWRef.current * 2 : 0;
@@ -200,7 +215,7 @@ const CreditCards = () => {
         getCardTotalNativeUSD={data.getCardTotalNativeUSD}
         isCardPaid={data.isCardPaid}
         displayTotal={data.displayTotal}
-        areCardsActuallyPaid={data.areCardsActuallyPaid}
+        showPaymentButton={data.showPaymentButton}
         onCardClick={openDetail}
         onAddCard={openAdd}
         onOpenPayment={() => openMultiPayment(month, year)}
@@ -212,21 +227,33 @@ const CreditCards = () => {
     <Layout title="Tarjetas">
       <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={isNextDisabled} />
 
-      <Box onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-        <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
-          <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
-            <Box sx={{ minWidth: panelW, py: 2 }}>
-              <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(prevData, pY, pM)}</Box>
-            </Box>
-            <Box sx={{ minWidth: panelW, py: 2 }}>
-              <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(curData, selectedYear, selectedMonth)}</Box>
-            </Box>
-            <Box sx={{ minWidth: panelW, py: 2 }}>
-              <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(nextData, nY, nM)}</Box>
-            </Box>
-          </motion.div>
+      {isDesktop ? (
+        <CreditCardsDesktop
+          data={curData}
+          userData={userData}
+          selectedYear={selectedYear}
+          selectedMonth={selectedMonth}
+          onCardClick={openDetail}
+          onAddCard={openAdd}
+          onOpenPayment={() => openMultiPayment(selectedMonth, selectedYear)}
+        />
+      ) : (
+        <Box onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+          <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
+            <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
+              <Box sx={{ minWidth: panelW, py: 2 }}>
+                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(prevData, pY, pM)}</Box>
+              </Box>
+              <Box sx={{ minWidth: panelW, py: 2 }}>
+                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(curData, selectedYear, selectedMonth)}</Box>
+              </Box>
+              <Box sx={{ minWidth: panelW, py: 2 }}>
+                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(nextData, nY, nM)}</Box>
+              </Box>
+            </motion.div>
+          </Box>
         </Box>
-      </Box>
+      )}
     </Layout>
   );
 };

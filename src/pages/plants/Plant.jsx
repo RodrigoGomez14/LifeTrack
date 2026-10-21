@@ -225,7 +225,7 @@ const Plant = () => {
   return (
     <Layout title={plant.name || 'Planta'} showBack onBack={() => navigate('/plantas')}>
       {!isDesktop && weekStripNode}
-      <PageContainer sx={{ pt: isDesktop ? 2 : 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <PageContainer wide sx={{ pt: isDesktop ? 2 : 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
         {isDesktop && weekStripNode}
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mr: 1, alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
           {stageTimeline.filter(s => s.started).map((s, i) => (

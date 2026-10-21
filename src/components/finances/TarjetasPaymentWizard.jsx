@@ -193,6 +193,8 @@ const TarjetasPaymentWizard = ({
         numberOfPayments: 1,
         paymentDates: [firstDate],
         paymentAmounts: [actualPaymentAmounts[0]],
+        totalPaid: selectedAmount,
+        installmentCount: numberOfPayments,
         dollarRateVenta: rate,
         currentSavings,
         expenseKeys,

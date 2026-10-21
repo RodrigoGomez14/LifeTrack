@@ -39,7 +39,10 @@ const SubirResumenTC = () => {
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const showAlert = (message, severity = 'success') => setSnackbar({ open: true, message, severity });
 
-  const backUrl = `/tarjeta?id=${cardId}&mes=${mes}&anio=${anio}`;
+  const from = searchParams.get('from');
+  const backUrl = from === 'tarjetas'
+    ? '/tarjetas'
+    : `/tarjeta?id=${cardId}&mes=${mes}&anio=${anio}`;
   const handleClose = () => navigate(backUrl);
   const handleSuccess = (msg) => {
     showAlert(msg, 'success');

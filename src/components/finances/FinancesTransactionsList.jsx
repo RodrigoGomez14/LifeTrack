@@ -82,6 +82,7 @@ const FinancesTransactionsList = ({
   selectedYear,
   selectedMonth,
   dollarRate,
+  embedded = false,
 }) => {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -179,7 +180,7 @@ const FinancesTransactionsList = ({
   const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
 
   return (
-    <Box sx={{ px: 2, mb: 4 }}>
+    <Box sx={{ px: embedded ? 0 : 2, mb: embedded ? 0 : 4 }}>
       {/* Card fantasma — solo mes actual */}
       {isCurrentMonth && (
         <AnimatedItem>

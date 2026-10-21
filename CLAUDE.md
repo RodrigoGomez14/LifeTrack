@@ -108,6 +108,10 @@ Componentes UI reutilizables en `src/design-system/`:
 - `QuantityCard` — card con control de cantidad (+/−)
 - `ActionButton` / `ActionBar` — botones de acción con icono
 - `PageContainer` — contenedor estándar de página (600px; `wide` = 1000px)
+- `KpiTile` — tile de KPI para dashboards desktop (`hero` para el valor principal)
+- `InsightRow` — fila icono / label / detalle / valor para cards de insights
+- `ChartCard` — card con caption y título para envolver gráficos
+- `DistributionChart` — donut + leyenda para distribuir un total entre ítems
 - `WizardShell` — shell de los flujos full-screen (header + contenido + footer)
 
 ---
@@ -117,7 +121,7 @@ Componentes UI reutilizables en `src/design-system/`:
 ### Breakpoints
 - **`md` (900px) es el único breakpoint estructural.** Mobile: `< 900px`. Desktop: `>= 900px`.
 - **`sm` (600px)** queda solo para micro-adaptaciones internas de un componente (tipografía, flechas de un strip, densidad). Nunca para decidir la estructura de una página.
-- **`lg` no se usa.**
+- **`lg`** no decide mobile/desktop. Dentro de una variante `*Desktop` puede usarse como ajuste de densidad (ej. Finanzas pasa a 2 columnas en `lg`).
 
 ### Shell
 - **Mobile:** AppBar con hamburguesa, Drawer temporal con overlay y BottomNav.
@@ -133,6 +137,7 @@ Componentes UI reutilizables en `src/design-system/`:
 | Flujo full-screen | Propio (`WizardShell`) | Igual en ambos | Actual |
 
 - **Desktop = misma información, más aire.** No se duplica una página para desktop.
+- **Excepciones actuales:** Gastos/Ingresos usa `FinancesDesktop` (KPI strip + lista + análisis), Tarjetas usa `CreditCardsDesktop` (dashboard del período + filtro por tarjeta + resúmenes en las tarjetas) y el detalle (`/tarjeta`) usa `CreditCardDetailDesktop`, Exchange usa `ExchangesDesktop`, Ahorros usa `SavingsDesktop`, el detalle de un fondo (`/HistorialFondo/:id`) usa `FundHistoryDesktop`, Plantas usa `JardinDesktop` y Ambientes usa `AmbientesDesktop`. El detalle de planta (`/Planta`) y Hábitos por ahora solo usan `PageContainer wide` (pendiente de profundizar).
 - Una variante desktop real solo se permite si:
   1. aporta densidad (tabla/grid),
   2. vive en un componente explícito (`CronogramaDesktop`),

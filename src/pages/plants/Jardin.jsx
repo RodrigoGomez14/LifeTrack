@@ -18,7 +18,9 @@ import Layout from "../../components/layout/Layout";
 import { DashedAddCard, AnimatedGroup, AnimatedItem, PageContainer } from "../../design-system";
 import { useStore } from "../../store";
 import { PlantRow, PlantCard } from "../../components/plants/PlantShared";
+import JardinDesktop from "../../components/plants/JardinDesktop";
 import { isGrowingPlant, isHarvestedPlant } from "../../components/plants/plantsHelpers";
+import { useIsDesktop } from "../../hooks/useIsDesktop";
 
 const NONE_KEY = "__none__";
 
@@ -26,6 +28,7 @@ const Jardin = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const { userData } = useStore();
+  const isDesktop = useIsDesktop();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState(0);
 
@@ -115,6 +118,21 @@ const Jardin = () => {
 
   return (
     <Layout title="Plantas">
+      {isDesktop ? (
+        <JardinDesktop
+          growingPlants={growingPlants}
+          harvestedPlants={harvestedPlants}
+          archivedPlants={archivedPlants}
+          ambientesList={ambientesList}
+          groups={groups}
+          search={search}
+          onSearchChange={setSearch}
+          tab={tab}
+          onTabChange={setTab}
+          onOpenPlant={(id) => navigate(`/Planta/?id=${id}`)}
+          onNewPlant={() => navigate('/NuevaPlanta')}
+        />
+      ) : (
       <PageContainer>
         <Tabs
           value={tab}
@@ -260,6 +278,7 @@ const Jardin = () => {
           </>
         )}
       </PageContainer>
+      )}
     </Layout>
   );
 };

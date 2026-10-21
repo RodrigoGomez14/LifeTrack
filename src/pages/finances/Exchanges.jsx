@@ -5,78 +5,22 @@ import {
   Typography,
   Card,
   Avatar,
-  Collapse,
   alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { motion, useMotionValue, animate } from 'framer-motion';
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
-import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 
 import Layout from '../../components/layout/Layout';
 import MonthNav from '../../components/shared/MonthNav';
+import ExchangesTransactionsList from '../../components/finances/ExchangesTransactionsList';
+import ExchangesDesktop from '../../components/finances/ExchangesDesktop';
 import { DashedAddCard, AnimatedGroup, AnimatedItem } from '../../design-system';
+import { computeMonthData, formatARS, formatUSD } from '../../components/finances/exchangesHelpers';
 import { useStore } from '../../store';
 import { useCarouselWidth } from '../../hooks/useCarouselWidth';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
-
-const MONTH_NAMES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-
-const formatARS = (n) => `$ ${(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const formatUSD = (n) => `USD ${(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-const labelFromDate = (dateStr) => {
-  if (!dateStr) return '';
-  const today = new Date();
-  const [d, m] = dateStr.split('/').map(Number);
-  const todayStr = `${today.getDate()}/${today.getMonth() + 1}/${today.getFullYear()}`;
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const yesterdayStr = `${yesterday.getDate()}/${yesterday.getMonth() + 1}/${yesterday.getFullYear()}`;
-  if (dateStr === todayStr) return 'Hoy';
-  if (dateStr === yesterdayStr) return 'Ayer';
-  return `${d} ${MONTH_NAMES[m - 1].slice(0, 3).toLowerCase()}`;
-};
-
-const groupByDate = (transactions) => {
-  const map = new Map();
-  transactions.forEach((tx) => {
-    const key = tx.date || '?';
-    if (!map.has(key)) map.set(key, []);
-    map.get(key).push(tx);
-  });
-  return Array.from(map.entries())
-    .sort(([a], [b]) => {
-      const [da, ma, ya] = a.split('/').map(Number);
-      const [db, mb, yb] = b.split('/').map(Number);
-      return new Date(yb, mb - 1, db) - new Date(ya, ma - 1, da);
-    })
-    .map(([date, txs]) => ({ date, transactions: txs }));
-};
-
-const computeMonthData = (userData, year, month) => {
-  const yearNode = userData?.exchanges?.[year];
-  const raw = (yearNode?.months?.[month]) || { data: [], totalCompras: 0, totalVentas: 0 };
-  const rawData = raw.data || [];
-  const sorted = [...rawData].sort((a, b) => {
-    const [da, ma, ya] = (a.date || '1/1/2000').split('/').map(Number);
-    const [db, mb, yb] = (b.date || '1/1/2000').split('/').map(Number);
-    return new Date(yb, mb - 1, db) - new Date(ya, ma - 1, da);
-  });
-  const netUSDCompras = rawData.filter((tx) => tx.operationType === 'Compra').reduce((s, tx) => s + (tx.amountUSD || 0), 0);
-  const netUSDVentas = rawData.filter((tx) => tx.operationType === 'Venta').reduce((s, tx) => s + (tx.amountUSD || 0), 0);
-  return {
-    transactions: sorted,
-    totalCompras: raw.totalCompras || 0,
-    totalVentas: raw.totalVentas || 0,
-    netUSDCompras, netUSDVentas,
-    netUSD: netUSDCompras - netUSDVentas,
-    dateGroups: groupByDate(sorted),
-  };
-};
 
 const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTxIdx, setExpandedTxIdx }) => {
   const theme = useTheme();
@@ -131,55 +75,11 @@ const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTx
         {/* 3. Movimientos */}
         {dateGroups.length > 0 && (
           <AnimatedItem>
-            <Box sx={{ px: 2 }}>
-              <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', mb: 1.5, px: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary' }}>MOVIMIENTOS</Typography>
-              </Box>
-
-              <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                {dateGroups.map((group) => {
-                  const groupNetUSD = group.transactions.reduce((sum, tx) => { const usd = tx.amountUSD || 0; return tx.operationType === 'Compra' ? sum + usd : sum - usd; }, 0);
-                  return (
-                    <Box key={group.date}>
-                      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1, px: 0.5 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.secondary' }}>{labelFromDate(group.date)}</Typography>
-                        <Typography variant="caption" sx={{ fontWeight: 600, color: groupNetUSD >= 0 ? 'info.main' : 'warning.main' }}>{formatUSD(Math.abs(groupNetUSD))}</Typography>
-                      </Box>
-                      <AnimatedItem key={group.date}>
-                        <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, overflow: 'hidden' }}>
-                          {group.transactions.map((tx) => {
-                            const isCompra = tx.operationType === 'Compra';
-                            const txColor = isCompra ? theme.palette.info.main : theme.palette.warning.main;
-                            const IconComp = isCompra ? ArrowUpwardIcon : ArrowDownwardIcon;
-                            const txId = `${tx.date}-${tx.amountARS}-${tx.amountUSD}`;
-                            const isExpanded = expandedTxIdx === txId;
-                            return (
-                              <Box key={txId}>
-                                <Box onClick={() => setExpandedTxIdx(isExpanded ? null : txId)} sx={{ cursor: 'pointer', p: 1.5, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
-                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                                    <Avatar sx={{ width: 40, height: 40, bgcolor: alpha(txColor, 0.15), color: txColor }}><IconComp fontSize="small" /></Avatar>
-                                    <Box sx={{ flex: 1, minWidth: 0 }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{isCompra ? 'Comprá USD' : 'Vendiste USD'}</Typography>{isExpanded ? <ExpandLessIcon sx={{ fontSize: 16, color: 'text.disabled', flexShrink: 0 }} /> : <ExpandMoreIcon sx={{ fontSize: 16, color: 'text.disabled', flexShrink: 0 }} />}</Box><Typography variant="caption" color="text.secondary" noWrap>TC {formatARS(tx.rate || tx.valorUSD || 1)}</Typography></Box>
-                                    <Box sx={{ textAlign: 'right', flexShrink: 0 }}><Typography variant="body2" sx={{ fontWeight: 700, color: isCompra ? theme.palette.info.main : theme.palette.warning.main, whiteSpace: 'nowrap' }}>{formatUSD(tx.amountUSD || 0)}</Typography><Typography variant="caption" sx={{ display: 'block', color: isCompra ? theme.palette.warning.main : theme.palette.info.main }}>{formatARS(tx.amountARS || tx.amount || 0)}</Typography></Box>
-                                  </Box>
-                                </Box>
-                                <Collapse in={isExpanded} timeout={200} unmountOnExit>
-                                  <Box sx={{ mt: 1.5, pt: 1.5, mx: 1.5, borderTop: `1px solid ${theme.palette.divider}`, display: 'flex', flexDirection: 'column', gap: 0.5, pb: 1.5 }}>
-                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}><Typography variant="caption" color="text.secondary">Operación</Typography><Typography variant="caption" sx={{ fontWeight: 600, color: txColor }}>{isCompra ? 'Comprá USD' : 'Vendiste USD'}</Typography></Box>
-                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}><Typography variant="caption" color="text.secondary">Tasa</Typography><Typography variant="caption" sx={{ fontWeight: 500 }}>{formatARS(tx.rate || tx.valorUSD || 1)}</Typography></Box>
-                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}><Typography variant="caption" color="text.secondary">USD</Typography><Typography variant="caption" sx={{ fontWeight: 600, color: isCompra ? theme.palette.info.main : theme.palette.warning.main }}>{formatUSD(tx.amountUSD || 0)}</Typography></Box>
-                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}><Typography variant="caption" color="text.secondary">ARS</Typography><Typography variant="caption" sx={{ fontWeight: 600, color: isCompra ? theme.palette.warning.main : theme.palette.info.main }}>{formatARS(tx.amountARS || tx.amount || 0)}</Typography></Box>
-                                  </Box>
-                                </Collapse>
-                              </Box>
-                            );
-                          })}
-                        </Card>
-                      </AnimatedItem>
-                    </Box>
-                  );
-                })}
-              </AnimatedGroup>
-            </Box>
+            <ExchangesTransactionsList
+              dateGroups={dateGroups}
+              expandedTxIdx={expandedTxIdx}
+              setExpandedTxIdx={setExpandedTxIdx}
+            />
           </AnimatedItem>
         )}
       </AnimatedGroup>
@@ -189,6 +89,8 @@ const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTx
 
 const Exchanges = () => {
   const { userData } = useStore();
+  const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
 
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -231,6 +133,7 @@ const Exchanges = () => {
   };
 
   const handleMonthChange = (m) => {
+    if (isDesktop) { setSelectedMonth(m); return; }
     if (animatingRef.current) { setSelectedMonth(m); return; }
     const dir = m > selectedMonth ? 1 : -1;
     const target = dir > 0 ? -panelWRef.current * 2 : 0;
@@ -243,6 +146,7 @@ const Exchanges = () => {
   };
 
   const handleYearChange = (y) => {
+    if (isDesktop) { setSelectedYear(y); return; }
     if (animatingRef.current) { setSelectedYear(y); return; }
     const dir = y > selectedYear ? 1 : -1;
     const target = dir > 0 ? -panelWRef.current * 2 : 0;
@@ -307,19 +211,31 @@ const Exchanges = () => {
       >
         <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={disabledNext} />
 
-        <Box ref={containerRef} sx={{ overflow: 'hidden', pt: 1.5 }}>
-          <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
-            <Box sx={{ minWidth: panelW }}>
-              <ExchangeMonthPanel monthData={prevMD} selectedYear={pY} selectedMonth={pM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
-            </Box>
-            <Box sx={{ minWidth: panelW }}>
-              <ExchangeMonthPanel monthData={cur} selectedYear={selectedYear} selectedMonth={selectedMonth} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
-            </Box>
-            <Box sx={{ minWidth: panelW }}>
-              <ExchangeMonthPanel monthData={nextMD} selectedYear={nY} selectedMonth={nM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
-            </Box>
-          </motion.div>
-        </Box>
+        {isDesktop ? (
+          <ExchangesDesktop
+            monthData={cur}
+            userData={userData}
+            selectedYear={selectedYear}
+            selectedMonth={selectedMonth}
+            expandedTxIdx={expandedTxIdx}
+            setExpandedTxIdx={setExpandedTxIdx}
+            onAdd={() => navigate('/exchange')}
+          />
+        ) : (
+          <Box ref={containerRef} sx={{ overflow: 'hidden', pt: 1.5 }}>
+            <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
+              <Box sx={{ minWidth: panelW }}>
+                <ExchangeMonthPanel monthData={prevMD} selectedYear={pY} selectedMonth={pM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
+              </Box>
+              <Box sx={{ minWidth: panelW }}>
+                <ExchangeMonthPanel monthData={cur} selectedYear={selectedYear} selectedMonth={selectedMonth} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
+              </Box>
+              <Box sx={{ minWidth: panelW }}>
+                <ExchangeMonthPanel monthData={nextMD} selectedYear={nY} selectedMonth={nM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
+              </Box>
+            </motion.div>
+          </Box>
+        )}
       </Box>
     </Layout>
   );

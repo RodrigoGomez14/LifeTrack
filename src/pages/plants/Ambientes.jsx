@@ -1,9 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Typography, Card, Avatar, IconButton, Chip, alpha } from '@mui/material';
-import { useTheme } from '@mui/material/styles';
-import EditIcon from '@mui/icons-material/Edit';
-import DeleteIcon from '@mui/icons-material/Delete';
+import { Box, Typography } from '@mui/material';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
 import Layout from '../../components/layout/Layout';
 import { useStore } from '../../store';
@@ -11,11 +8,14 @@ import { AnimatedGroup, AnimatedItem, DashedAddCard, PageContainer } from '../..
 import { addAmbiente, updateAmbiente, removeAmbiente } from '../../services/plants';
 import { isHarvestedPlant } from '../../components/plants/plantsHelpers';
 import AmbienteForm from '../../components/plants/AmbienteForm';
+import AmbienteCard from '../../components/plants/AmbienteCard';
+import AmbientesDesktop from '../../components/plants/AmbientesDesktop';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 
 const Ambientes = () => {
-  const theme = useTheme();
   const navigate = useNavigate();
   const { userData } = useStore();
+  const isDesktop = useIsDesktop();
   const [formOpen, setFormOpen] = useState(false);
   const [editData, setEditData] = useState(null);
 
@@ -56,6 +56,15 @@ const Ambientes = () => {
 
   return (
     <Layout title="Ambientes" showBack onBack={() => navigate('/plantas')}>
+      {isDesktop ? (
+        <AmbientesDesktop
+          ambientes={ambientes}
+          plantCount={plantCount}
+          onEdit={openEdit}
+          onDelete={handleDelete}
+          onCreate={openCreate}
+        />
+      ) : (
       <PageContainer sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {ambientes.length === 0 ? (
           <AnimatedItem>
@@ -75,59 +84,13 @@ const Ambientes = () => {
               const count = plantCount(a.id);
               return (
                 <AnimatedItem key={a.id}>
-                  <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}` }}>
-                    <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                      <Avatar
-                        sx={{
-                          width: 44,
-                          height: 44,
-                          bgcolor: alpha(theme.palette.primary.main, 0.12),
-                          color: theme.palette.primary.main,
-                        }}
-                      >
-                        <MeetingRoomOutlinedIcon fontSize="small" />
-                      </Avatar>
-                      <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-                          <Typography variant="body1" sx={{ fontWeight: 600 }} noWrap>
-                            Ambiente {a.number}
-                          </Typography>
-                          {a.rdwc && (
-                            <Chip
-                              label={a.systemVolume ? `RDWC ${a.systemVolume}L` : 'RDWC'}
-                              size="small"
-                              sx={{
-                                height: 18,
-                                fontSize: '0.6rem',
-                                fontWeight: 700,
-                                flexShrink: 0,
-                                bgcolor: alpha(theme.palette.primary.main, 0.1),
-                                color: 'primary.main',
-                              }}
-                            />
-                          )}
-                        </Box>
-                        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
-                          {a.dimensions ? `${a.dimensions} · ` : ''}
-                          {count}/{CAPACITY} planta{count === 1 ? '' : 's'}{count >= CAPACITY ? ' · completo' : ''}
-                        </Typography>
-                      </Box>
-                      <IconButton
-                        size="small"
-                        onClick={() => openEdit(a)}
-                        sx={{ color: 'text.secondary', '&:hover': { color: 'primary.main' } }}
-                      >
-                        <EditIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
-                        size="small"
-                        onClick={() => handleDelete(a)}
-                        sx={{ color: 'text.secondary', '&:hover': { color: 'error.main' } }}
-                      >
-                        <DeleteIcon fontSize="small" />
-                      </IconButton>
-                    </Box>
-                  </Card>
+                  <AmbienteCard
+                    ambiente={a}
+                    count={count}
+                    capacity={CAPACITY}
+                    onEdit={openEdit}
+                    onDelete={handleDelete}
+                  />
                 </AnimatedItem>
               );
             })}
@@ -142,6 +105,7 @@ const Ambientes = () => {
           />
         </AnimatedItem>
       </PageContainer>
+      )}
 
       <AmbienteForm
         open={formOpen}
