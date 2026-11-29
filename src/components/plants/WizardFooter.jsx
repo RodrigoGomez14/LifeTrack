@@ -5,7 +5,7 @@ import { useTheme } from '@mui/material/styles';
 const WizardFooter = ({ label, disabled, onClick, loading, color }) => {
   const theme = useTheme();
   return (
-    <Box sx={{ px: 3, pb: 3, pt: 1, borderTop: `1px solid ${theme.palette.divider}` }}>
+    <Box sx={{ px: 3, pb: 3, pt: 2.5, mt: 1, borderTop: `1px solid ${theme.palette.divider}` }}>
       <Button
         fullWidth
         variant="contained"

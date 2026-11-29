@@ -4,18 +4,18 @@ import {
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
-import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
-import dayjs from 'dayjs';
-import 'dayjs/locale/es';
+import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
+import { es } from 'date-fns/locale';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { uploadStatementPdf } from '../../services/storage';
 import { setCardStatement, setCardDatesForMonth } from '../../services/finances';
-import { parseFlexibleDate } from './creditCardsHelpers';
+import { parseDate, toISODate } from '../../utils';
 import WizardProgressDots from '../plants/WizardProgressDots';
 import WizardFooter from '../plants/WizardFooter';
+import WizardShell from '../shared/WizardShell';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -89,8 +89,8 @@ const TarjetasUploadWizard = ({
   // El vencimiento no puede ser anterior al cierre.
   const shouldDisableDueDate = (d) => {
     if (!closingDate) return false;
-    const closing = parseFlexibleDate(closingDate);
-    return !!(closing && d.toDate() < closing);
+    const closing = parseDate(closingDate);
+    return !!(closing && d < closing);
   };
 
   const handleSubmit = async (skipDates = false) => {
@@ -110,7 +110,10 @@ const TarjetasUploadWizard = ({
       });
 
       if (!skipDates && closingDate && dueDate && nextMonthKey) {
-        await setCardDatesForMonth(cardId, nextMonthKey, { closingDate, dueDate });
+        await setCardDatesForMonth(cardId, nextMonthKey, {
+          closingDate: toISODate(closingDate),
+          dueDate: toISODate(dueDate),
+        });
       }
 
       onSuccess('Resumen subido');
@@ -123,7 +126,15 @@ const TarjetasUploadWizard = ({
   };
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, zIndex: theme.zIndex.modal + 1, bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <WizardShell busy={uploading} bare zIndex={theme.zIndex.modal + 1} onBack={step > 0 ? () => setStep(0) : undefined} onClose={onClose} onEnter={() => {
+      if (step === 0) {
+        if (!file || uploading) return;
+        if (nextDatesLocked) handleSubmit(true);
+        else { setError(''); setStep(1); }
+        return;
+      }
+      if (step === 1 && !uploading) handleSubmit(false);
+    }}>
       <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
         {step > 0 ? (
           <IconButton onClick={() => setStep(0)} size="small"><ArrowBackIcon /></IconButton>
@@ -202,23 +213,23 @@ const TarjetasUploadWizard = ({
                   : 'Cargá las fechas del próximo período.'}
               </Typography>
 
-              <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="es">
+              <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
                 <Stack spacing={2} sx={{ width: '100%', maxWidth: 320 }}>
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Fecha de cierre</Typography>
                     <DatePicker
-                      value={closingDate ? dayjs(closingDate) : null}
-                      onChange={(d) => { if (d) { setClosingDate(d.format('YYYY-MM-DD')); setError(''); } }}
-                      format="DD/MM/YYYY"
+                      value={parseDate(closingDate)}
+                      onChange={(d) => { if (d) { setClosingDate(toISODate(d)); setError(''); } }}
+                      format="dd/MM/yyyy"
                       slotProps={pickerSlotProps}
                     />
                   </Box>
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Fecha de vencimiento</Typography>
                     <DatePicker
-                      value={dueDate ? dayjs(dueDate) : null}
-                      onChange={(d) => { if (d) { setDueDate(d.format('YYYY-MM-DD')); setError(''); } }}
-                      format="DD/MM/YYYY"
+                      value={parseDate(dueDate)}
+                      onChange={(d) => { if (d) { setDueDate(toISODate(d)); setError(''); } }}
+                      format="dd/MM/yyyy"
                       shouldDisableDate={shouldDisableDueDate}
                       slotProps={pickerSlotProps}
                     />
@@ -257,7 +268,7 @@ const TarjetasUploadWizard = ({
           </Box>
         </Fade>
       )}
-    </Box>
+    </WizardShell>
   );
 };
 

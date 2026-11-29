@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Box,
   Card,
@@ -15,9 +15,17 @@ import {
 import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useStore } from '../../store';
+import { paths } from '../../navigation/paths';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { GhostStatCard, AnimatedGroup, AnimatedItem } from '../../design-system';
-import { getFrequencyText, getDifficultyColor, getDifficultyLabel } from './habitsHelpers';
+import { SAFE_AREA_TOP } from '../../design-system/layoutTokens';
+import {
+  computeHabitStreaks,
+  getFrequencyText,
+  getDifficultyColor,
+  getDifficultyLabel,
+  parseHabitDateKey,
+} from './habitsHelpers';
 import HabitForm from './HabitForm';
 import EditIcon from '@mui/icons-material/Edit';
 import CloseIcon from '@mui/icons-material/Close';
@@ -30,90 +38,59 @@ import HistoryIcon from '@mui/icons-material/History';
 const HISTORY_PAGE_SIZE = 10;
 
 const HabitDetail = ({ habitId }) => {
-  const { userData } = useStore();
+  const userData = useUserDataSlices('habits');
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
-  const [habit, setHabit] = useState(null);
-  const [completionHistory, setCompletionHistory] = useState([]);
   const [visibleHistory, setVisibleHistory] = useState(HISTORY_PAGE_SIZE);
   const [editOpen, setEditOpen] = useState(() => !!location.state?.openEdit);
-  const [stats, setStats] = useState({
-    totalCompleted: 0,
-    completionRate: 0,
-    currentStreak: 0,
-    longestStreak: 0,
-  });
 
-  useEffect(() => {
-    if (userData && userData.habits && habitId && userData.habits[habitId]) {
-      const habitData = { ...userData.habits[habitId], id: habitId };
-      setHabit(habitData);
-
-      if (userData.habits.completed) {
-        const history = [];
-        Object.keys(userData.habits.completed).forEach((dateStr) => {
-          const dateCompletions = userData.habits.completed[dateStr];
-          if (dateCompletions[habitId]) {
-            history.push({
-              date: dateStr,
-              completed: true,
-              completedAt: dateCompletions[habitId].completedAt,
-            });
-          }
-        });
-        history.sort((a, b) => new Date(b.date) - new Date(a.date));
-        setCompletionHistory(history);
-        calculateStats(history, habitData);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const habit = useMemo(() => {
+    if (!userData?.habits?.[habitId]) return null;
+    return { ...userData.habits[habitId], id: habitId };
   }, [userData, habitId]);
 
-  const calculateStats = (history, habitData) => {
-    const totalCompleted = history.length;
-    let currentStreak = 0;
-    let previousDate = null;
-    let longestStreak = habitData.streak || 0;
+  const completionHistory = useMemo(() => {
+    if (!userData?.habits?.completed) return [];
 
-    const sortedHistory = [...history].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const history = [];
+    Object.keys(userData.habits.completed).forEach((dateStr) => {
+      const completion = userData.habits.completed[dateStr]?.[habitId];
+      if (completion) {
+        history.push({
+          date: dateStr,
+          completed: true,
+          completedAt: completion.completedAt,
+        });
+      }
+    });
+
+    return history.sort((a, b) => (
+      (parseHabitDateKey(b.date)?.getTime() || 0) - (parseHabitDateKey(a.date)?.getTime() || 0)
+    ));
+  }, [userData, habitId]);
+
+  const stats = useMemo(() => {
+    const streaks = computeHabitStreaks(habitId, userData?.habits?.completed);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    for (let i = 0; i < sortedHistory.length; i++) {
-      const completionDate = new Date(sortedHistory[i].date);
-      if (i === 0) {
-        if (completionDate.getTime() === today.getTime() || completionDate.getTime() === yesterday.getTime()) {
-          currentStreak = 1;
-          previousDate = completionDate;
-        } else {
-          break;
-        }
-      } else {
-        const expectedPreviousDate = new Date(previousDate);
-        expectedPreviousDate.setDate(expectedPreviousDate.getDate() - 1);
-        if (completionDate.getTime() === expectedPreviousDate.getTime()) {
-          currentStreak++;
-          previousDate = completionDate;
-        } else {
-          break;
-        }
-      }
-    }
-
-    const creationDate = habitData.createdAt ? new Date(habitData.createdAt) : new Date();
+    const creationDate = habit?.createdAt ? new Date(habit.createdAt) : new Date();
+    creationDate.setHours(0, 0, 0, 0);
     const daysSinceCreation = Math.max(1, Math.floor((today - creationDate) / (1000 * 60 * 60 * 24)));
-    const completionRate = Math.round((totalCompleted / daysSinceCreation) * 100);
 
-    setStats({ totalCompleted, completionRate, currentStreak, longestStreak });
-  };
+    return {
+      totalCompleted: streaks.total,
+      completionRate: Math.round((streaks.total / daysSinceCreation) * 100),
+      currentStreak: streaks.current,
+      longestStreak: streaks.longest,
+    };
+  }, [habit, habitId, userData]);
 
   const formatFullDate = (dateStr) => {
-    const date = new Date(dateStr);
+    const date = parseHabitDateKey(dateStr);
+    if (!date) return '—';
     return date.toLocaleDateString('es-ES', {
       weekday: 'long',
       year: 'numeric',
@@ -324,7 +301,7 @@ const HabitDetail = ({ habitId }) => {
         fullWidth
         maxWidth="sm"
         fullScreen={isMobile}
-        PaperProps={{ sx: { borderRadius: isMobile ? 0 : 3 } }}
+        PaperProps={{ sx: { borderRadius: isMobile ? 0 : 3, pt: isMobile ? SAFE_AREA_TOP : 0 } }}
       >
         <DialogTitle
           sx={{
@@ -346,7 +323,7 @@ const HabitDetail = ({ habitId }) => {
             onSaved={() => setEditOpen(false)}
             onDeleted={() => {
               setEditOpen(false);
-              navigate('/Habitos');
+              navigate(paths.habits);
             }}
             onCancel={() => setEditOpen(false)}
           />

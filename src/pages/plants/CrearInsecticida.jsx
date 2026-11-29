@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
   Typography, TextField, Button,
   Snackbar, Alert,
@@ -41,24 +42,27 @@ const CrearInsecticida = () => {
 
   if (savedSnapshot) {
     return (
-      <AnimatedSuccess color={COLOR} title="Insecticida creado!">
-        <Typography variant="body1" sx={{ fontWeight: 600, mb: 0.5 }}>{savedSnapshot.name}</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>{savedSnapshot.brand} · Insecticida</Typography>
-        <Button fullWidth variant="contained" size="large"
-          onClick={resetForm}
-          sx={{ maxWidth: 320, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { opacity: 0.9 } }}>
-          Crear otro
-        </Button>
-        <Button onClick={() => navigate('/nutrientes')} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Nutrientes</Button>
-      </AnimatedSuccess>
+      <WizardShell bare onClose={() => navigate(-1)}>
+        <AnimatedSuccess color={COLOR} title="Insecticida creado!">
+          <Typography variant="body1" sx={{ fontWeight: 600, mb: 0.5 }}>{savedSnapshot.name}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>{savedSnapshot.brand} · Insecticida</Typography>
+          <Button fullWidth variant="contained" size="large"
+            onClick={resetForm}
+            sx={{ maxWidth: 320, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { opacity: 0.9 } }}>
+            Crear otro
+          </Button>
+          <Button onClick={() => navigate(paths.nutrients)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Nutrientes</Button>
+        </AnimatedSuccess>
+      </WizardShell>
     );
   }
 
   return (
     <>
-      <WizardShell
+      <WizardShell busy={submitting}
         title="Nuevo insecticida"
         onClose={() => navigate(-1)}
+        onEnter={canSubmit ? handleSubmit : undefined}
         footer={<WizardFooter label="Guardar insecticida" disabled={!canSubmit} onClick={handleSubmit} loading={submitting} color={COLOR} />}
       >
         <AnimatedGroup>

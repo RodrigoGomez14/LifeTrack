@@ -11,6 +11,7 @@ import SettingsIcon from '@mui/icons-material/Settings';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import Layout from '../../components/layout/Layout';
 import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
+import { selectableProps } from '../../utils/keyboard';
 
 const SECTIONS = [
   {
@@ -48,13 +49,13 @@ const SECTIONS = [
     color: '#2e7d32',
     items: [
       { label: 'Jardín', desc: 'Lista de plantas activas agrupadas por etapa (Germinacion, Vegetativo, Floracion, Lavado de Raices, Secado, Curado). Buscador y pestaña Archivo para plantas finalizadas. Botón "+" para nueva planta.' },
-      { label: 'Perfil de planta', desc: 'Vista detallada con selector de semana, indicadores de dias por etapa (Vegetativo, Floracion, Secado, Curado), fechas de transplante e inicio de flora. Cuatro botones de accion: Foto, Accion (menu con riego/insecticida/poda/transplante), Log y Siguiente Etapa.' },
-      { label: 'Registro de log', desc: 'Wizard de 5 pasos para registrar mediciones diarias: pH → EC → PPM → Temperatura → Revisar. Las mediciones del día se muestran como cuatro tarjetas (pH, EC, PPM, Temp) con colores por tipo y valor tachado si hay pH regulado.' },
-      { label: 'Acciones', desc: 'Cada tipo de accion tiene su propio wizard independiente: Riego (plantas / mediciones / agua+aditivos / notas / revisar), Insecticida (plantas / tipo+metodo / producto+dosis / notas / revisar), Poda (plantas / tipo / notas / revisar), Transplante (plantas / maceta+volumen / notas / revisar).' },
+      { label: 'Perfil de planta', desc: 'Vista detallada con selector de semana, indicadores de dias por etapa (Vegetativo, Floracion, Secado, Curado), fechas de transplante e inicio de flora. Cuatro botones de accion: Foto, Accion (menu con riego/aditivo foliar/insecticida/poda/transplante), Log y Siguiente Etapa. En mobile, deslizá horizontalmente para pasar a otra planta del mismo ambiente; en desktop usá las flechas del encabezado.' },
+      { label: 'Registro de log', desc: 'Wizard de un solo flujo para registrar las mediciones diarias: pH → pH regulado → EC → Temperatura → Revisar. El pH regulado arranca con el mismo valor que el pH medido; si no hiciste una corrección, avanzá y listo, y si regulaste, ingresá el nuevo valor. El PPM se calcula automáticamente a partir de la EC (EC × 500) y se sigue guardando. Las mediciones del día se muestran como cuatro tarjetas (pH, EC, PPM, Temp) con el pH medido tachado cuando hay pH regulado.' },
+      { label: 'Acciones', desc: 'Cada tipo de accion tiene su propio wizard independiente: Riego (plantas / mediciones / agua+aditivos / notas / revisar), Aditivo foliar (plantas / producto / dosis / revisar), Insecticida (plantas / tipo+metodo / producto+dosis / notas / revisar), Poda (plantas / tipo / notas / revisar), Transplante (plantas / maceta+volumen / notas / revisar).' },
       { label: 'Cambio de etapa', desc: 'Wizard de 3 pasos: información de la etapa actual y siguiente con cronología visual → nota opcional → confirmar. La planta avanza por su ciclo de vida: Germinacion → Vegetativo → Floracion → Lavado de Raices → Secado → Curado. Al llegar a Curado se puede archivar.' },
-      { label: 'Fotos', desc: 'Subida de fotos desde el perfil. Galería con vista en grilla y comparación lado a lado entre fotos de distintas fechas. Las fotos del día se muestran en miniatura debajo del log.' },
-      { label: 'Gráfico de evolución', desc: 'Chart de líneas con series de pH, EC y PPM a lo largo del tiempo para detectar tendencias.' },
-      { label: 'Nutrientes & Insecticidas', desc: 'Biblioteca de productos con dos pestanas: Nutrientes e Insecticidas. Los nutrientes muestran dosis organizadas por etapa (Vegetativo/Floracion) y semana. Wizards dedicados para crear nuevos: /CrearNutriente, /crearInsecticida.' },
+      { label: 'Fotos', desc: 'Subida de fotos desde el perfil, asociadas a la fecha en que se registraron. Desde "Seleccionar Foto de Perfil" elegís entre las tomas que corresponden a la etapa: cercanas en floración y lejanas en el resto del ciclo. La primera toma de ese tipo que subís en la semana actualiza el perfil automáticamente.' },
+      { label: 'Gráfico de evolución', desc: 'Chart de líneas con series de pH, EC y temperatura a lo largo del tiempo. El pH regulado se muestra en el mismo día con un tallo vertical entre el valor medido y el corregido, y el fondo alterna tramos de 7 días por etapa.' },
+      { label: 'Nutrientes & Insecticidas', desc: 'Biblioteca de productos con dos pestanas: Nutrientes e Insecticidas. Los nutrientes muestran dosis organizadas por etapa (Vegetativo/Floracion) y semana. Al crear un nutriente se puede marcar como Foliar: esos productos se aplican con el wizard Aditivo foliar y no forman parte de la solución. Wizards dedicados para crear nuevos: /CrearNutriente, /crearInsecticida.' },
     ],
   },
   {
@@ -76,7 +77,7 @@ const SECTIONS = [
     items: [
       { label: 'Registrá tus gastos a diario', desc: 'El recordatorio de las 21:00 existe por algo. Si anotás todo en el momento, evitás olvidos y mantenés tus finanzas al día sin esfuerzo.' },
       { label: 'Usá las etapas de tus plantas', desc: 'Registrar el cambio de etapa (Germinación → Vegetativo → Floración → Secado → Curado) te da visibilidad real de cuánto lleva cada planta en cada fase. Los indicadores de días por etapa en el perfil son la mejor forma de seguir el ciclo.' },
-      { label: 'Subí fotos seguido', desc: 'Sacar una foto por semana te permite comparar visualmente el progreso de tus plantas. La galería tiene vista de comparación lado a lado entre fechas.' },
+      { label: 'Subí fotos seguido', desc: 'Sacar una foto por semana te permite ver el progreso de tus plantas a lo largo del ciclo. Las fotos quedan asociadas al día en que las registraste y podés usarlas como foto de perfil de la planta.' },
       { label: 'Medí pH y EC siempre que riegues', desc: 'El gráfico de evolución de mediciones se construye solo con los datos que registres. Cuantos más puntos, mejor vas a entender las tendencias de tu solución.' },
       { label: 'Activá el backup automático', desc: 'Un backup diario de tus datos en formato JSON te protege contra cualquier imprevisto. En Configuración → Datos poné el toggle en ON y frecuencia diaria.' },
       { label: 'Crea tus nutrientes en la biblioteca', desc: 'Antes de registrar un riego, asegurate de tener los productos cargados en Nutrientes & Insecticidas con sus dosis. Despues aparecen como chips para seleccionar rapido en el wizard de Riego.' },
@@ -91,7 +92,7 @@ const Ayuda = () => {
   const toggle = (id) => setExpanded((prev) => (prev === id ? null : id));
 
   return (
-    <Layout title="Ayuda">
+    <Layout>
       <PageContainer>
       <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {SECTIONS.map((section) => {
@@ -99,7 +100,11 @@ const Ayuda = () => {
           return (
             <AnimatedItem key={section.id}><Card variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
               <Box
-                onClick={() => toggle(section.id)}
+                {...selectableProps({
+                  onActivate: () => toggle(section.id),
+                  selected: isOpen,
+                  label: section.title,
+                })}
                 sx={{
                   p: 2, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 1.5,
                   bgcolor: isOpen ? alpha(section.color, 0.06) : 'transparent',

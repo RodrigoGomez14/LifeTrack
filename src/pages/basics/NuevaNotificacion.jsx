@@ -16,6 +16,9 @@ import { useAuth } from '../../hooks/useAuth';
 import { addReminder } from '../../services/notifications';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import { paths } from '../../navigation/paths';
+import WizardShell from '../../components/shared/WizardShell';
+import { selectableProps } from '../../utils/keyboard';
 
 const COLOR = '#7c4dff';
 const STEPS = 5;
@@ -43,14 +46,14 @@ const SLOTS = [
 ];
 
 const MODULES = [
-  { path: '/', label: 'Home', icon: '🏠' },
-  { path: '/gastos', label: 'Gastos', icon: '💸' },
-  { path: '/ingresos', label: 'Ingresos', icon: '💰' },
-  { path: '/tarjetas', label: 'Tarjetas', icon: '💳' },
-  { path: '/ahorros', label: 'Ahorros', icon: '🏦' },
-  { path: '/Habitos', label: 'Habitos', icon: '✅' },
-  { path: '/plantas', label: 'Plantas', icon: '🌱' },
-  { path: '/Configuracion', label: 'Configuracion', icon: '⚙️' },
+  { path: paths.home, label: 'Home', icon: '🏠' },
+  { path: paths.expenses, label: 'Gastos', icon: '💸' },
+  { path: paths.income, label: 'Ingresos', icon: '💰' },
+  { path: paths.cards, label: 'Tarjetas', icon: '💳' },
+  { path: paths.savings, label: 'Ahorros', icon: '🏦' },
+  { path: paths.habits, label: 'Habitos', icon: '✅' },
+  { path: paths.plants, label: 'Plantas', icon: '🌱' },
+  { path: paths.settings, label: 'Configuracion', icon: '⚙️' },
 ];
 
 const NuevaNotificacion = () => {
@@ -63,7 +66,7 @@ const NuevaNotificacion = () => {
   const [slot, setSlot] = useState('morning');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [redirectTo, setRedirectTo] = useState('/gastos');
+  const [redirectTo, setRedirectTo] = useState(paths.expenses);
   const [submitting, setSubmitting] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
@@ -103,7 +106,7 @@ const NuevaNotificacion = () => {
     setSlot('morning');
     setTitle('');
     setBody('');
-    setRedirectTo('/gastos');
+    setRedirectTo(paths.expenses);
     setSavedSnapshot(null);
   };
 
@@ -134,7 +137,12 @@ const NuevaNotificacion = () => {
   };
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step < STEPS - 1) {
+        const blocked = step === 0 ? !name.trim() : step === 1 ? !days.length : step === 2 ? !slot : step === 3 ? (!title.trim() || !body.trim()) : false;
+        if (!blocked) goNext();
+      } else if (name.trim() && days.length && slot && title.trim() && body.trim() && redirectTo) handleSubmit();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -168,7 +176,12 @@ const NuevaNotificacion = () => {
                     return (
                       <AnimatedItem key={d.value}>
                         <Card variant="outlined"
-                          onClick={() => toggleDay(d.value)}
+                          {...selectableProps({
+                            role: 'checkbox',
+                            selected: isSelected,
+                            onActivate: () => toggleDay(d.value),
+                            label: d.full,
+                          })}
                           sx={{
                             display: 'flex', alignItems: 'center', gap: 1.5,
                             px: 2, py: 1.5, borderRadius: 2, cursor: 'pointer',
@@ -182,7 +195,7 @@ const NuevaNotificacion = () => {
                             {d.label}
                           </Avatar>
                           <Typography variant="body2" sx={{ flex: 1, fontWeight: 600 }}>{d.full}</Typography>
-                          <Checkbox checked={isSelected} sx={{ color: isSelected ? dayColor : 'text.disabled', '&.Mui-checked': { color: dayColor } }} />
+                          <Checkbox checked={isSelected} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: isSelected ? dayColor : 'text.disabled', '&.Mui-checked': { color: dayColor } }} />
                         </Card>
                       </AnimatedItem>
                     );
@@ -203,7 +216,12 @@ const NuevaNotificacion = () => {
                     return (
                       <AnimatedItem key={s.key}>
                         <Card variant="outlined"
-                          onClick={() => setSlot(s.key)}
+                          {...selectableProps({
+                            role: 'radio',
+                            selected: isSelected,
+                            onActivate: () => setSlot(s.key),
+                            label: s.label,
+                          })}
                           sx={{
                             display: 'flex', alignItems: 'center', gap: 1.5,
                             px: 2, py: 2, borderRadius: 2, cursor: 'pointer',
@@ -220,7 +238,7 @@ const NuevaNotificacion = () => {
                             <Typography variant="body1" sx={{ fontWeight: 600 }}>{s.label}</Typography>
                             <Typography variant="caption" color="text.secondary">{s.time}</Typography>
                           </Box>
-                          <Checkbox checked={isSelected} sx={{ color: isSelected ? COLOR : 'text.disabled', '&.Mui-checked': { color: COLOR } }} />
+                          <Checkbox checked={isSelected} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: isSelected ? COLOR : 'text.disabled', '&.Mui-checked': { color: COLOR } }} />
                         </Card>
                       </AnimatedItem>
                     );
@@ -247,7 +265,7 @@ const NuevaNotificacion = () => {
                 </Typography>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
                   {MODULES.map((m) => (
-                    <Box key={m.path} onClick={() => setRedirectTo(m.path)}
+                    <Box key={m.path} {...selectableProps({ role: 'radio', selected: redirectTo === m.path, onActivate: () => setRedirectTo(m.path), label: m.label })}
                       sx={{
                         display: 'flex', alignItems: 'center', gap: 1.5, px: 1.5, py: 1.25, borderRadius: 1.5, cursor: 'pointer',
                         bgcolor: redirectTo === m.path ? alpha(COLOR, 0.08) : 'transparent',
@@ -280,7 +298,7 @@ const NuevaNotificacion = () => {
       <Snackbar open={!!snack} autoHideDuration={3000} onClose={() => setSnack('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" variant="filled" onClose={() => setSnack('')} sx={{ borderRadius: 2 }}>{snack}</Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
   );
 };
 

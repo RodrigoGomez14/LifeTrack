@@ -3,29 +3,22 @@ import {
   Drawer as MuiDrawer,
   Box,
   Typography,
-  Avatar,
   alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
-import { useAuth } from '../../hooks/useAuth';
-import { useStore } from '../../store';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
-import { isItemActive } from './navUtils';
-import { NAV_SECTIONS } from './navigation';
-import { DRAWER_WIDTH } from '../../design-system/layoutTokens';
+import { useCurrentRoute } from '../../navigation/useCurrentRoute';
+import { NAV_SECTIONS } from '../../navigation/modules';
+import { preloadPath } from '../../navigation/preload';
+import { DRAWER_WIDTH, SAFE_AREA_TOP, APPBAR_HEIGHT } from '../../design-system/layoutTokens';
 
 const Drawer = ({ open, toggleDrawer }) => {
   const theme = useTheme();
   const isDesktop = useIsDesktop();
-  const location = useLocation();
-  const { user } = useAuth();
-  const { userData } = useStore();
-
-  const displayName = userData?.displayName || user?.displayName || 'Usuario';
-  const email = user?.email || '';
-  const initial = displayName.charAt(0).toUpperCase();
+  const { route } = useCurrentRoute();
+  const activeModule = route?.module;
 
   // En desktop el drawer es permanente: no hay nada que cerrar.
   const closeOnMobile = () => {
@@ -33,7 +26,7 @@ const Drawer = ({ open, toggleDrawer }) => {
   };
 
   const renderGroup = (group) => (
-    <Box key={group.label || group.items[0].path}>
+    <Box key={group.id}>
       {group.label && (
         <Typography
           variant="caption"
@@ -57,7 +50,7 @@ const Drawer = ({ open, toggleDrawer }) => {
 
   const renderItem = (item) => {
     const Icon = item.icon;
-    const active = isItemActive(location.pathname, item.path);
+    const active = item.id === activeModule;
     // Color de acento por módulo (token del theme o hex directo).
     const paletteEntry = theme.palette[item.color];
     const accent = paletteEntry ? paletteEntry.light || paletteEntry.main : item.color || theme.palette.primary.light;
@@ -66,7 +59,11 @@ const Drawer = ({ open, toggleDrawer }) => {
         key={item.path}
         component={Link}
         to={item.path}
+        data-drawer-module={item.id}
         onClick={closeOnMobile}
+        onMouseEnter={() => preloadPath(item.path)}
+        onFocus={() => preloadPath(item.path)}
+        onTouchStart={() => preloadPath(item.path)}
         aria-current={active ? 'page' : undefined}
         sx={{
           display: 'flex',
@@ -106,53 +103,31 @@ const Drawer = ({ open, toggleDrawer }) => {
 
   const content = (
     <>
-      {/* Header */}
+      {/* Espaciador: mantiene la alineación con el AppBar (64 px) aunque
+          la identidad ahora viva únicamente en el navbar. */}
       <Box
+        aria-hidden="true"
         sx={{
-          pt: 3,
-          pb: 2.5,
-          px: 2,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          textAlign: 'center',
-          bgcolor: 'primary.dark',
+          flexShrink: 0,
+          height: APPBAR_HEIGHT,
+          bgcolor: 'background.paper',
           borderBottom: '1px solid',
           borderColor: 'divider',
         }}
-      >
-        <Avatar
-          src={user?.photoURL || undefined}
-          sx={{
-            width: 56,
-            height: 56,
-            bgcolor: alpha('#fff', 0.15),
-            color: '#fff',
-            fontSize: '1.4rem',
-            fontWeight: 700,
-            mb: 1,
-          }}
-        >
-          {!user?.photoURL && initial}
-        </Avatar>
-        <Typography variant="body1" sx={{ fontWeight: 700, color: '#fff', maxWidth: '100%' }} noWrap>
-          {displayName}
-        </Typography>
-        <Typography
-          variant="caption"
-          noWrap
-          sx={{
-            display: 'block',
-            maxWidth: '100%',
-            color: alpha('#fff', 0.7),
-          }}
-        >
-          {email}
-        </Typography>
-      </Box>
+      />
 
-      {/* Menú principal */}
-      <Box sx={{ flex: 1, overflowY: 'auto', pt: 1, pb: 2 }}>
+      {/* Menú principal — el divisor arranca acá, debajo del header,
+          y usa el mismo tono que la línea del MonthNav. */}
+      <Box
+        sx={{
+          flex: 1,
+          overflowY: 'auto',
+          pt: 1,
+          pb: 2,
+          borderRight: '1px solid',
+          borderColor: alpha(theme.palette.divider, 0.6),
+        }}
+      >
         {NAV_SECTIONS.map(renderGroup)}
       </Box>
     </>
@@ -164,6 +139,8 @@ const Drawer = ({ open, toggleDrawer }) => {
     bgcolor: 'background.default',
     display: 'flex',
     flexDirection: 'column',
+    // En mobile instalado (iOS) el drawer también arranca bajo el notch.
+    pt: SAFE_AREA_TOP,
   };
 
   // Desktop: parte fija del layout, sin overlay ni apertura/cierre.

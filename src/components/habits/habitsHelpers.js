@@ -7,6 +7,59 @@ export const formatDate = (date) => {
   return `${year}-${month}-${day}`;
 };
 
+// Parsea una clave YYYY-MM-DD como fecha local (no UTC). `new Date(str)` en
+// JavaScript interpreta el formato date-only como UTC y en Argentina corre un
+// día para atrás.
+export const parseHabitDateKey = (key) => {
+  const [year, month, day] = String(key || '').split('-').map(Number);
+  if (!year || !month || !day) return null;
+  return new Date(year, month - 1, day);
+};
+
+// Rachas actual y más larga de un hábito, calculadas desde las completions.
+// `today` se puede inyectar para tests.
+export const computeHabitStreaks = (habitId, completed, today = new Date()) => {
+  const days = Object.keys(completed || {})
+    .filter((dateKey) => completed[dateKey]?.[habitId])
+    .sort();
+
+  const dates = days.map(parseHabitDateKey).filter(Boolean).sort((a, b) => a - b);
+  const total = dates.length;
+  if (total === 0) return { current: 0, longest: 0, total: 0 };
+
+  const dateSet = new Set(days);
+
+  // Racha actual: hoy o ayer, y hacia atrás sin cortes.
+  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  let current = 0;
+  let cursor = new Date(todayDate);
+  if (!dateSet.has(formatDate(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+    if (!dateSet.has(formatDate(cursor))) {
+      cursor = null;
+    }
+  }
+  while (cursor && dateSet.has(formatDate(cursor))) {
+    current += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  // Racha más larga: recorre las fechas ordenadas buscando días consecutivos.
+  let longest = 0;
+  let run = 0;
+  let previous = null;
+  dates.forEach((date) => {
+    const expectedNext = previous
+      ? new Date(previous.getFullYear(), previous.getMonth(), previous.getDate() + 1)
+      : null;
+    run = expectedNext && expectedNext.getTime() === date.getTime() ? run + 1 : 1;
+    longest = Math.max(longest, run);
+    previous = date;
+  });
+
+  return { current, longest, total };
+};
+
 // Devuelve { start, end } de la semana ISO (lunes 00:00 → domingo 23:59:59) que contiene la fecha.
 export const getWeekRange = (date) => {
   const day = date.getDay();

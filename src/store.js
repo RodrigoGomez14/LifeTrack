@@ -7,6 +7,7 @@ const useStore = create((set) => ({
   setIsLoading: (value) => set({ isLoading: value }),
   userData: null,
   setUserData: (data) => set({ userData: data }),
+  updateUserData: (updater) => set((state) => ({ userData: updater(state.userData) })),
   dollarRate: null,
   setDollarRate: (rate) => set({ dollarRate: rate }),
 }));

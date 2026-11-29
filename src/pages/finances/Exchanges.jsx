@@ -5,6 +5,7 @@ import {
   Typography,
   Card,
   Avatar,
+  CircularProgress,
   alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
@@ -12,15 +13,19 @@ import { motion, useMotionValue, animate } from 'framer-motion';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 
 import Layout from '../../components/layout/Layout';
+import { paths } from '../../navigation/paths';
+import { useMonthYear } from '../../hooks/useMonthYear';
 import MonthNav from '../../components/shared/MonthNav';
 import ExchangesTransactionsList from '../../components/finances/ExchangesTransactionsList';
 import ExchangesDesktop from '../../components/finances/ExchangesDesktop';
-import { DashedAddCard, AnimatedGroup, AnimatedItem } from '../../design-system';
+import { DashedAddCard, AnimatedGroup, AnimatedItem, AnimatedValue } from '../../design-system';
 import { computeMonthData, formatARS, formatUSD } from '../../components/finances/exchangesHelpers';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { useExchangeYears } from '../../hooks/useExchangeYears';
 import { useCarouselWidth } from '../../hooks/useCarouselWidth';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
+import { CAROUSEL_SPRING } from '../../design-system/motionTokens';
 
 const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTxIdx, setExpandedTxIdx }) => {
   const theme = useTheme();
@@ -38,16 +43,18 @@ const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTx
             <Card elevation={0} sx={{ mx: 2, borderRadius: 4, overflow: 'hidden', background: `linear-gradient(160deg, ${alpha(theme.palette.primary.main, 0.08)} 0%, ${alpha(theme.palette.primary.main, 0.02)} 100%)`, border: `1px solid ${alpha(theme.palette.primary.main, 0.15)}` }}>
               <Box sx={{ p: 3, textAlign: 'center' }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary' }}>FLUJO NETO USD</Typography>
-                <Typography variant="h2" sx={{ fontWeight: 800, letterSpacing: -1, color: netUSD >= 0 ? theme.palette.info.main : theme.palette.warning.main, mt: 1, fontSize: { xs: '2.5rem', sm: '3rem' } }}>
-                  {formatUSD(Math.abs(netUSD))}
+                <Typography variant="h2" sx={{ fontWeight: 800, letterSpacing: -1, color: netUSD >= 0 ? theme.palette.info.main : theme.palette.warning.main, mt: 1, fontSize: { xs: '2.15rem', sm: '3rem' } }}>
+                  <AnimatedValue value={formatUSD(Math.abs(netUSD))} align="center" />
                 </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, pb: 2 }}>Volumen total: {formatARS(totalCompras + totalVentas)}</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, pb: 2 }}>
+                  Volumen total: <AnimatedValue value={formatARS(totalCompras + totalVentas)} />
+                </Typography>
               </Box>
               <Box sx={{ borderTop: `1px solid ${alpha(theme.palette.primary.main, 0.15)}` }} />
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', py: 2, px: 1 }}>
-                <Box sx={{ textAlign: 'center' }}><Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary' }}>COMPRAS</Typography><Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25, color: 'info.main' }}>{formatARS(totalCompras)}</Typography></Box>
-                <Box sx={{ textAlign: 'center', borderLeft: `1px solid ${alpha(theme.palette.primary.main, 0.15)}`, borderRight: `1px solid ${alpha(theme.palette.primary.main, 0.15)}` }}><Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary' }}>VENTAS</Typography><Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25, color: 'warning.main' }}>{formatARS(totalVentas)}</Typography></Box>
-                <Box sx={{ textAlign: 'center' }}><Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary' }}>TRANSACCIONES</Typography><Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}>{transactions.length}</Typography></Box>
+                <Box sx={{ textAlign: 'center' }}><Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary', fontSize: { xs: 11, md: 12 } }}>COMPRAS</Typography><Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25, color: 'info.main' }}><AnimatedValue value={formatARS(totalCompras)} align="center" /></Typography></Box>
+                <Box sx={{ textAlign: 'center', borderLeft: `1px solid ${alpha(theme.palette.primary.main, 0.15)}`, borderRight: `1px solid ${alpha(theme.palette.primary.main, 0.15)}` }}><Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary', fontSize: { xs: 11, md: 12 } }}>VENTAS</Typography><Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25, color: 'warning.main' }}><AnimatedValue value={formatARS(totalVentas)} align="center" /></Typography></Box>
+                <Box sx={{ textAlign: 'center' }}><Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary', fontSize: { xs: 11, md: 12 } }}>TRANSACCIONES</Typography><Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}><AnimatedValue value={transactions.length} align="center" /></Typography></Box>
               </Box>
             </Card>
           </AnimatedItem>
@@ -67,7 +74,7 @@ const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTx
         {isCurrentMonth && (
           <AnimatedItem>
             <Box sx={{ px: 2 }}>
-              <DashedAddCard label="Nuevo exchange" desc={transactions.length === 0 ? 'Registrá tu primer exchange' : 'Comprá o vendé USD'} onClick={() => navigate('/exchange')} />
+              <DashedAddCard label="Nuevo exchange" desc={transactions.length === 0 ? 'Registrá tu primer exchange' : 'Comprá o vendé USD'} onClick={() => navigate(paths.exchangeNew)} />
             </Box>
           </AnimatedItem>
         )}
@@ -88,7 +95,7 @@ const ExchangeMonthPanel = ({ monthData, selectedYear, selectedMonth, expandedTx
 };
 
 const Exchanges = () => {
-  const { userData } = useStore();
+  const userData = useUserDataSlices('exchanges');
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
 
@@ -96,8 +103,13 @@ const Exchanges = () => {
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
 
-  const [selectedYear, setSelectedYear] = useState(currentYear);
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const {
+    month: selectedMonth,
+    year: selectedYear,
+    setMonth: setSelectedMonth,
+    setYear: setSelectedYear,
+    setMonthYear,
+  } = useMonthYear();
   const [expandedTxIdx, setExpandedTxIdx] = useState(null);
 
   const touchStartX = useRef(0);
@@ -105,14 +117,20 @@ const Exchanges = () => {
   const isDragging = useRef(false);
   const animatingRef = useRef(false);
 
-  const { containerRef, width: panelW, widthRef: panelWRef } = useCarouselWidth();
+  const { containerRef, width: panelW } = useCarouselWidth();
   const panX = useMotionValue(-panelW);
-  useLayoutEffect(() => { panX.set(-panelW); }, [panelW, panX]);
+  // El salto al centro ocurre después del commit del mes nuevo, antes del
+  // paint: evita el flash del mes anterior al terminar el swipe.
+  useLayoutEffect(() => { panX.jump(-panelW); }, [panelW, panX, selectedMonth, selectedYear]);
 
   const pM = selectedMonth === 1 ? 12 : selectedMonth - 1;
   const pY = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
   const nM = selectedMonth === 12 ? 1 : selectedMonth + 1;
   const nY = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
+
+  const exchangeLoaded = useExchangeYears(selectedYear);
+  // Prefetch de los paneles vecinos del carrusel; no bloquea el actual.
+  useExchangeYears(pY, nY);
 
   const cur = useMemo(() => computeMonthData(userData, selectedYear, selectedMonth), [userData, selectedYear, selectedMonth]);
   const prevMD = useMemo(() => computeMonthData(userData, pY, pM), [userData, pY, pM]);
@@ -122,40 +140,31 @@ const Exchanges = () => {
 
   const doPrev = () => {
     setExpandedTxIdx(null);
-    if (selectedMonth === 1) { setSelectedMonth(12); setSelectedYear(selectedYear - 1); }
+    if (selectedMonth === 1) setMonthYear(12, selectedYear - 1);
     else setSelectedMonth(selectedMonth - 1);
   };
   const doNext = () => {
     if (disabledNext) return;
     setExpandedTxIdx(null);
-    if (selectedMonth === 12) { setSelectedMonth(1); setSelectedYear(selectedYear + 1); }
+    if (selectedMonth === 12) setMonthYear(1, selectedYear + 1);
     else setSelectedMonth(selectedMonth + 1);
   };
 
+  // Los controles de período actualizan el mes en el mismo frame. El swipe
+  // conserva su animación, pero tocar la tira de meses no espera al carrusel.
   const handleMonthChange = (m) => {
-    if (isDesktop) { setSelectedMonth(m); return; }
-    if (animatingRef.current) { setSelectedMonth(m); return; }
-    const dir = m > selectedMonth ? 1 : -1;
-    const target = dir > 0 ? -panelWRef.current * 2 : 0;
-    animatingRef.current = true;
-    animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
-      panX.jump(-panelWRef.current);
-      animatingRef.current = false;
-      setSelectedMonth(m);
-    });
+    setSelectedMonth(m);
   };
 
   const handleYearChange = (y) => {
-    if (isDesktop) { setSelectedYear(y); return; }
-    if (animatingRef.current) { setSelectedYear(y); return; }
-    const dir = y > selectedYear ? 1 : -1;
-    const target = dir > 0 ? -panelWRef.current * 2 : 0;
-    animatingRef.current = true;
-    animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
-      panX.jump(-panelWRef.current);
-      animatingRef.current = false;
-      setSelectedYear(y);
-    });
+    setSelectedYear(y);
+  };
+
+  // Salto directo desde el selector de mes: cambia año y mes sin animar
+  // el carrusel paso a paso.
+  const handleJump = (m, y) => {
+    setExpandedTxIdx(null);
+    setMonthYear(m, y);
   };
 
   const onTouchStart = (e) => {
@@ -183,35 +192,37 @@ const Exchanges = () => {
     isDragging.current = false;
     const offset = panX.get() + panelW;
     const threshold = panelW * 0.3;
-    if (offset < -threshold) {
+    if (offset < -threshold && !disabledNext) {
       animatingRef.current = true;
-      animate(panX, -panelW * 2, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
+      animate(panX, -panelW * 2, CAROUSEL_SPRING).then(() => {
         animatingRef.current = false;
-        panX.jump(-panelW);
         doNext();
       });
     } else if (offset > threshold) {
       animatingRef.current = true;
-      animate(panX, 0, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
+      animate(panX, 0, CAROUSEL_SPRING).then(() => {
         animatingRef.current = false;
-        panX.jump(-panelW);
         doPrev();
       });
     } else {
-      animate(panX, -panelW, { type: 'spring', stiffness: 300, damping: 30 });
+      animate(panX, -panelW, CAROUSEL_SPRING);
     }
   };
 
   return (
-    <Layout title="Exchange">
-      <Box sx={{ minHeight: '100vh', pb: 12 }}
+    <Layout>
+      <Box sx={{ minHeight: '100vh', pb: 2 }}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
       >
-        <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={disabledNext} />
+        <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} onJump={handleJump} disabledNext={disabledNext} animateLabel />
 
-        {isDesktop ? (
+        {!exchangeLoaded ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+            <CircularProgress />
+          </Box>
+        ) : isDesktop ? (
           <ExchangesDesktop
             monthData={cur}
             userData={userData}
@@ -219,18 +230,26 @@ const Exchanges = () => {
             selectedMonth={selectedMonth}
             expandedTxIdx={expandedTxIdx}
             setExpandedTxIdx={setExpandedTxIdx}
-            onAdd={() => navigate('/exchange')}
+            onAdd={() => navigate(paths.exchangeNew)}
           />
         ) : (
           <Box ref={containerRef} sx={{ overflow: 'hidden', pt: 1.5 }}>
             <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
-              <Box sx={{ minWidth: panelW }}>
+              <Box
+                sx={{ minWidth: panelW, contentVisibility: 'auto', containIntrinsicSize: '1px 560px' }}
+                aria-hidden="true"
+                inert=""
+              >
                 <ExchangeMonthPanel monthData={prevMD} selectedYear={pY} selectedMonth={pM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
               </Box>
               <Box sx={{ minWidth: panelW }}>
                 <ExchangeMonthPanel monthData={cur} selectedYear={selectedYear} selectedMonth={selectedMonth} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
               </Box>
-              <Box sx={{ minWidth: panelW }}>
+              <Box
+                sx={{ minWidth: panelW, contentVisibility: 'auto', containIntrinsicSize: '1px 560px' }}
+                aria-hidden="true"
+                inert=""
+              >
                 <ExchangeMonthPanel monthData={nextMD} selectedYear={nY} selectedMonth={nM} expandedTxIdx={expandedTxIdx} setExpandedTxIdx={setExpandedTxIdx} />
               </Box>
             </motion.div>

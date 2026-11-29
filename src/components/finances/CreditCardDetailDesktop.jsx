@@ -22,8 +22,7 @@ import {
   InsightRow,
   DistributionChart,
 } from '../../design-system';
-import { formatAmount } from '../../utils';
-import { parseFlexibleDate } from './creditCardsHelpers';
+import { formatAmount, parseDate } from '../../utils';
 import { getCategoryColor } from './financesHelpers';
 import CardSummaryCard from './CardSummaryCard';
 import CardTransactionsList from './CardTransactionsList';
@@ -81,7 +80,7 @@ const CreditCardDetailDesktop = ({
 
   const dayTotals = {};
   transactions.forEach((tx) => {
-    const date = parseFlexibleDate(tx.date);
+    const date = parseDate(tx.date);
     if (!date || isNaN(date.getTime())) return;
     const key = date.toDateString();
     if (!dayTotals[key]) dayTotals[key] = { date, total: 0 };
@@ -212,10 +211,10 @@ const CreditCardDetailDesktop = ({
 
           <DistributionChart
             items={categories}
-            caption="CATEGORÍAS"
-            title="Gasto por categoría"
-            centerLabel="Total"
+            title="Categorías"
             emptyLabel="Sin consumos en este período."
+            height={230}
+            variant="bars"
           />
 
           <Paper variant="outlined" sx={{ borderRadius: 3, p: 2.5 }}>

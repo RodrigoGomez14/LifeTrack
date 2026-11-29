@@ -1,3 +1,11 @@
+html {
+  /* Color de la franja de la status bar (iOS standalone, estilo `default`) y
+     del overscroll. Coincide con el tope del aurora del splash. */
+  background-color: #0b1a2c;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
@@ -5,6 +13,47 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  min-height: 100dvh;
+}
+
+/* ── Ajustes exclusivos de mobile ─────────────────────────────────────────── */
+
+@media (max-width: 899.95px) {
+  /* Los IconButton `size="small"` de MUI miden 32 px. En mobile forzamos un
+     target de 44 px sin tocar cada wizard. */
+  /* Targets táctiles: los controles de MUI nacen más chicos (40 px inputs,
+     36 px botones). En mobile los llevamos al mínimo práctico de 44 px. */
+  .MuiIconButton-sizeSmall {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .MuiButton-root {
+    min-height: 44px;
+  }
+
+  .MuiInputBase-root {
+    min-height: 44px;
+  }
+
+  /* iOS hace zoom automático al enfocar un input < 16px. Forzamos 16px en los
+     controles de MUI para que el foco no rompa el layout. */
+  .MuiInputBase-input,
+  .MuiSelect-select {
+    font-size: 16px !important;
+  }
+
+  /* En mobile los scrolls horizontales (chips, carruseles) no deben mostrar
+     barra: la affordance es el contenido cortado, no una barra de 4px. */
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+
+  body {
+    overscroll-behavior-y: none;
+  }
 }
 
 
@@ -23,4 +72,10 @@ body {
 code {
   font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
     monospace;
+}
+
+/* Foco visible para Cards/Boxes seleccionables de los wizards (keyboard-first). */
+[data-wizard-selectable]:focus-visible {
+  outline: 2px solid #90caf9;
+  outline-offset: 2px;
 }

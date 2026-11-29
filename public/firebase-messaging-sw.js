@@ -1,9 +1,9 @@
 // Service worker para notificaciones push de Firebase.
 // Este archivo DEBE estar en la raíz de public/ para que Firebase lo encuentre.
-// Versión: firebase 10.10.0 (compat)
+// Versión: firebase 10.14.1 (compat)
 
-importScripts('https://www.gstatic.com/firebasejs/10.10.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.10.0/firebase-messaging-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 
 firebase.initializeApp({
   apiKey: "AIzaSyCTHOI-Xv3aNLiSsEr2R7PtPGwhfNVTYO4",
@@ -26,15 +26,20 @@ messaging.onBackgroundMessage((payload) => {
   const body = data.body || 'Tenés algo pendiente';
   self.registration.showNotification(title, {
     body,
-    icon: '/logo192.png',
-    badge: '/logo192.png',
-    data: { clickAction: data.clickAction || '/gastos' },
+    icon: '/app-icon-192.png',
+    badge: '/app-icon-192.png',
+    data: { clickAction: data.clickAction || '/finanzas/gastos' },
   });
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const urlToOpen = event.notification.data?.clickAction || '/gastos';
+  const requested = event.notification.data?.clickAction;
+  const urlToOpen = typeof requested === 'string'
+    && requested.startsWith('/')
+    && !requested.startsWith('//')
+    ? requested
+    : '/finanzas/gastos';
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {

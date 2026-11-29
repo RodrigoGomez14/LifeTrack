@@ -17,7 +17,7 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import { formatAmount, getMonthName } from '../../utils';
 import { getCategoryIcon } from './financesHelpers';
 import { getMonthKpis } from './financesMetrics';
-import { AnimatedItem } from '../../design-system';
+import { AnimatedItem, AnimatedValue, useRouteSkipEnter } from '../../design-system';
 
 const FinancesMonthSummary = ({
   monthlyData,
@@ -29,6 +29,9 @@ const FinancesMonthSummary = ({
   userData,
 }) => {
   const theme = useTheme();
+  // En cambios de mes/tab/filtro no animamos ni valores ni barras: el único
+  // texto que cruza es el mes/año de `MonthNav`.
+  const skipTransition = useRouteSkipEnter();
   const isExpense = dataType === 'expenses';
   const accent = isExpense ? theme.palette.error.main : theme.palette.success.main;
   const accentDark = isExpense ? theme.palette.error.dark : theme.palette.success.dark;
@@ -57,7 +60,7 @@ const FinancesMonthSummary = ({
             mt: 1.5,
             mb: 3,
             borderRadius: 4,
-            p: 4,
+            p: { xs: 3, sm: 4 },
             textAlign: 'center',
             border: `1px dashed ${theme.palette.divider}`,
           }}
@@ -107,13 +110,14 @@ const FinancesMonthSummary = ({
             fontWeight: 800,
             color: accentDark,
             letterSpacing: -1,
-            fontSize: { xs: '2.5rem', sm: '3rem' },
+            fontSize: { xs: '2.15rem', sm: '3rem' },
           }}
         >
-          {formatAmount(total)}
+          <AnimatedValue value={formatAmount(total)} align="center" />
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          = {formatAmount(totalUSD, true)}
+          <AnimatedValue value={`= ${formatAmount(totalUSD, true)}`} align="center" />
+
         </Typography>
       </Box>
 
@@ -128,24 +132,24 @@ const FinancesMonthSummary = ({
           px: 1,
         }}
       >
-        <Box sx={{ textAlign: 'center' }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: 0.5 }}>
+        <Box sx={{ textAlign: 'center', px: 1 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: 0.5, fontSize: { xs: 11, md: 11 } }}>
             TRANSACCIONES
           </Typography>
           <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}>
-            {txCount}
+            <AnimatedValue value={txCount} align="center" />
           </Typography>
         </Box>
-        <Box sx={{ textAlign: 'center', borderLeft: `1px solid ${alpha(accent, 0.15)}`, borderRight: `1px solid ${alpha(accent, 0.15)}` }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: 0.5 }}>
+        <Box sx={{ textAlign: 'center', px: 1, borderLeft: `1px solid ${alpha(accent, 0.15)}`, borderRight: `1px solid ${alpha(accent, 0.15)}` }}>
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: 0.5, fontSize: { xs: 11, md: 11 } }}>
             PROMEDIO/DÍA
           </Typography>
           <Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25 }}>
-            {formatAmount(avgPerDay)}
+            <AnimatedValue value={formatAmount(avgPerDay)} align="center" />
           </Typography>
         </Box>
-        <Box sx={{ textAlign: 'center' }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: 0.5 }}>
+        <Box sx={{ textAlign: 'center', px: 1 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: 0.5, fontSize: { xs: 11, md: 11 } }}>
             VS MES ANT.
           </Typography>
           {percentChange === null ? (
@@ -169,7 +173,7 @@ const FinancesMonthSummary = ({
                       : theme.palette.success.main,
                 }}
               >
-                {Math.abs(percentChange).toFixed(0)}%
+                <AnimatedValue value={`${Math.abs(percentChange).toFixed(0)}%`} align="center" />
               </Typography>
             </Box>
           )}
@@ -201,7 +205,7 @@ const FinancesMonthSummary = ({
                     {catName}
                   </Typography>
                   <Typography variant="body2" sx={{ fontWeight: 700, color: accentDark, whiteSpace: 'nowrap' }}>
-                    {formatAmount(catData.total)}
+                    <AnimatedValue value={formatAmount(catData.total)} align="right" />
                   </Typography>
                 </Box>
                 <LinearProgress
@@ -211,7 +215,11 @@ const FinancesMonthSummary = ({
                     height: 6,
                     borderRadius: 999,
                     bgcolor: alpha(accent, 0.1),
-                    '& .MuiLinearProgress-bar': { bgcolor: accent, borderRadius: 999 },
+                    '& .MuiLinearProgress-bar': {
+                      bgcolor: accent,
+                      borderRadius: 999,
+                      transition: skipTransition ? 'none' : undefined,
+                    },
                   }}
                 />
               </Box>

@@ -1,5 +1,20 @@
 import { getFileUrl } from '../../services/storage';
 
+// Los downloadURL vienen de RTDB; si alguien pudiera escribir un valor
+// malicioso, no queremos que termine en un href `javascript:` o en un dominio
+// externo de phishing.
+const isTrustedStorageUrl = (url) => {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    return parsed.hostname === 'firebasestorage.googleapis.com'
+      || parsed.hostname === 'storage.googleapis.com'
+      || parsed.hostname.endsWith('.firebasestorage.app');
+  } catch {
+    return false;
+  }
+};
+
 const openInNewTab = (url) => {
   const link = document.createElement('a');
   link.href = url;
@@ -14,7 +29,7 @@ const openInNewTab = (url) => {
 export const openStatementPdf = async (statement) => {
   if (!statement) return;
 
-  if (statement.downloadURL) {
+  if (isTrustedStorageUrl(statement.downloadURL)) {
     openInNewTab(statement.downloadURL);
     if (statement.storagePath) {
       try { await getFileUrl(statement.storagePath); } catch {}
@@ -25,7 +40,7 @@ export const openStatementPdf = async (statement) => {
   if (statement.storagePath) {
     try {
       const url = await getFileUrl(statement.storagePath);
-      if (url) openInNewTab(url);
+      if (isTrustedStorageUrl(url)) openInNewTab(url);
     } catch {}
   }
 };

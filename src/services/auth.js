@@ -14,10 +14,29 @@ export const signUpWithEmail = async ({ email, password, displayName }) => {
   return credential;
 };
 
-export const signInWithGoogle = () => {
+// Errores de popup que conviene reintentar con redirect como último recurso.
+const POPUP_REDIRECT_FALLBACK_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/web-storage-unsupported',
+]);
+
+export const signInWithGoogle = async () => {
   const provider = new firebase.auth.GoogleAuthProvider();
-  return auth.signInWithPopup(provider);
+
+  try {
+    return await auth.signInWithPopup(provider);
+  } catch (error) {
+    if (POPUP_REDIRECT_FALLBACK_CODES.has(error?.code)) {
+      await auth.signInWithRedirect(provider);
+      return null;
+    }
+    throw error;
+  }
 };
+
+// Debe llamarse al montar la pantalla de login para completar el redirect.
+export const getGoogleRedirectResult = () => auth.getRedirectResult();
 
 export const signOut = () => auth.signOut();
 

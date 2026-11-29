@@ -1,4 +1,5 @@
-const functions = require('firebase-functions');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
 
 admin.initializeApp();
@@ -14,10 +15,10 @@ const SLOTS = {
   22: 'night',
 };
 
-exports.checkReminders = functions.pubsub
-  .schedule('0 9,12,18,22 * * *')
-  .timeZone('America/Argentina/Buenos_Aires')
-  .onRun(async (context) => {
+exports.checkReminders = onSchedule({
+  schedule: '0 9,12,18,22 * * *',
+  timeZone: 'America/Argentina/Buenos_Aires',
+}, async (event) => {
     const art = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Argentina/Buenos_Aires' }));
     const todayDay = art.getDay();
     const currentSlot = SLOTS[art.getHours()];
@@ -53,17 +54,20 @@ exports.checkReminders = functions.pubsub
         if (n.lastSent === todayIso) continue;
 
         try {
+          // Solo paths internos: un redirectTo externo terminaría abriendo
+          // phishing desde la notificación.
+          const clickAction = typeof n.redirectTo === 'string'
+            && n.redirectTo.startsWith('/')
+            && !n.redirectTo.startsWith('//')
+            ? n.redirectTo
+            : '/finanzas/gastos';
+          const title = String(n.title).slice(0, 100);
+          const body = String(n.body || '').slice(0, 200);
+
           await admin.messaging().send({
             token: fcmToken,
-            notification: {
-              title: n.title,
-              body: n.body || '',
-            },
-            data: {
-              title: n.title,
-              body: n.body || '',
-              clickAction: n.redirectTo || '/gastos',
-            },
+            notification: { title, body },
+            data: { title, body, clickAction },
             android: { priority: 'high' },
             apns: { payload: { aps: { contentAvailable: true } } },
           });
@@ -84,17 +88,17 @@ exports.checkReminders = functions.pubsub
     return null;
   });
 
-exports.sendTestNotification = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError('unauthenticated', 'Debes iniciar sesion.');
+exports.sendTestNotification = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Debes iniciar sesion.');
   }
 
   const db = admin.database();
-  const snap = await db.ref(`notifications/${context.auth.uid}/fcmToken`).once('value');
+  const snap = await db.ref(`notifications/${request.auth.uid}/fcmToken`).once('value');
   const token = snap.val();
 
   if (!token) {
-    throw new functions.https.HttpsError('not-found', 'No hay token de notificacion registrado.');
+    throw new HttpsError('not-found', 'No hay token de notificacion registrado.');
   }
 
   await admin.messaging().send({
@@ -106,9 +110,13 @@ exports.sendTestNotification = functions.https.onCall(async (data, context) => {
     data: {
       title: 'Prueba de notificacion',
       body: 'Si ves esto, las notificaciones funcionan correctamente.',
-      clickAction: '/gastos',
+      clickAction: '/finanzas/gastos',
     },
   });
 
   return { success: true };
 });
+
+// Dictado de movimientos por voz: callable que transcribe y extrae los datos.
+// El wizard de la app lo revisa y lo guarda con los servicios existentes.
+exports.analyzeVoice = require('./analyzeVoice').analyzeVoice;

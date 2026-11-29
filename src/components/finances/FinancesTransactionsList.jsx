@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
   Box,
   Typography,
@@ -19,39 +20,12 @@ import SearchIcon from '@mui/icons-material/Search';
 import CreditCardIcon from '@mui/icons-material/CreditCard';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import UndoIcon from '@mui/icons-material/Undo';
-import TrendingDownIcon from '@mui/icons-material/TrendingDown';
-import { formatNumber } from '../../utils';
-import { update } from '../../services/database';
-import { updateSavingsWithHistory } from '../../services/savings';
+import { formatNumber, parseDate } from '../../utils';
+import { getTransactionArs } from '../../domain/finances/aggregate';
+import { getRefundedAmount, getRefundableRemaining, getRefundEntries } from '../../domain/finances/refunds';
+import { impactPendingExpense } from '../../services/finances';
 import { getCategoryIcon, getCategoryColor } from './financesHelpers';
 import { DashedAddCard, AnimatedGroup, AnimatedItem } from '../../design-system';
-
-// ───── Helpers de fecha ─────
-
-// Parsea varios formatos. Retorna new Date(0) si falla (orden al fondo).
-const parseFechaFlexible = (dateStr) => {
-  if (!dateStr || dateStr === 'Invalid Date') return new Date(0);
-  const s = dateStr.toString().trim();
-  try {
-    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) {
-      const [d, m, y] = s.split('/').map(Number);
-      return new Date(y, m - 1, d);
-    }
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      const datePart = s.split('T')[0];
-      const [y, m, d] = datePart.split('-').map(Number);
-      return new Date(y, m - 1, d);
-    }
-    if (/^\d{1,2}-\d{1,2}-\d{4}$/.test(s)) {
-      const [d, m, y] = s.split('-').map(Number);
-      return new Date(y, m - 1, d);
-    }
-    const t = Date.parse(s);
-    return isNaN(t) ? new Date(0) : new Date(t);
-  } catch {
-    return new Date(0);
-  }
-};
 
 // Etiqueta corta: "Hoy", "Ayer" o "DD MMM"
 const labelFromDate = (date) => {
@@ -65,13 +39,6 @@ const labelFromDate = (date) => {
   if (d.getTime() === yesterday.getTime()) return 'Ayer';
   const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   return `${d.getDate()} ${months[d.getMonth()]}`;
-};
-
-const fullDateLabel = (date) => {
-  if (!date || date.getTime() === 0) return '';
-  const days = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-  const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-  return `${days[date.getDay()]} ${date.getDate()} de ${months[date.getMonth()]} de ${date.getFullYear()}`;
 };
 
 // ───── Componente ─────
@@ -99,17 +66,12 @@ const FinancesTransactionsList = ({
     setImpacting(tx._key);
     try {
       const currency = tx.currency === 'USD' ? 'USD' : 'ARS';
-      await updateSavingsWithHistory({
-        currency,
-        amount: -Math.abs(tx.amount || 0),
-        currentBalance: 0,
-      });
-      await update(`expenses/${tx._key}`, {
-        pendingImpact: null,
-        hiddenFromList: false,
-        excludeFromTotal: false,
-      });
+      const currentBalance = currency === 'USD'
+        ? (userData?.savings?.amountUSD || 0)
+        : (userData?.savings?.amountARS || 0);
+      await impactPendingExpense({ tx, currentBalance });
     } catch (err) {
+      window.alert(err?.message || 'No se pudo registrar el pago. Reintentá.');
     }
     setImpacting(null);
   };
@@ -126,10 +88,11 @@ const FinancesTransactionsList = ({
       if (t.paymentMethod === 'creditCard' && t.creditCardTransaction !== true) {
         t.creditCardTransaction = true;
       }
-      const txDate = parseFechaFlexible(t.date);
-      if (txDate.getTime() > today.getTime() && !t.hiddenFromList) {
+      const txDate = parseDate(t.date);
+      if (txDate && txDate > today) {
+        // Las cuotas pendientes futuras quedan ocultas hasta su fecha.
         t.isFutureTransaction = true;
-        t.hiddenFromList = true;
+        if (!t.pendingImpact && !t.cardPaymentGroup) t.hiddenFromList = true;
       }
       return t;
     });
@@ -140,10 +103,10 @@ const FinancesTransactionsList = ({
   const filtered = useMemo(() => {
     const term = searchText.trim().toLowerCase();
     return allTransactions.filter((t) => {
-      const isCreditCard =
-        t.paymentMethod === 'creditCard' || t.creditCardTransaction === true || t.excludeFromTotal === true;
+      const isCardRelated =
+        t.paymentMethod === 'creditCard' || t.creditCardTransaction === true || t.creditCardPayment === true || t.excludeFromTotal === true;
       if (t.isFutureTransaction) return false;
-      if (t.hiddenFromList && !isCreditCard && !t.pendingImpact) return false;
+      if (t.hiddenFromList && !isCardRelated && !t.pendingImpact) return false;
 
       if (!term) return true;
       const fields = [
@@ -151,7 +114,7 @@ const FinancesTransactionsList = ({
         t.category,
         t.subcategory,
         String(t.amount || ''),
-        isCreditCard ? 'tarjeta' : 'efectivo',
+        isCardRelated ? 'tarjeta' : 'efectivo',
       ];
       return fields.some((f) => (f || '').toString().toLowerCase().includes(term));
     });
@@ -161,18 +124,25 @@ const FinancesTransactionsList = ({
   const groupsByDate = useMemo(() => {
     const groups = new Map(); // key → { date: Date, items: [], total }
     filtered.forEach((tx) => {
-      const d = parseFechaFlexible(tx.date);
-      const key = isNaN(d.getTime()) ? 'invalid' : `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-      if (!groups.has(key)) groups.set(key, { date: d, items: [], total: 0, totalUSD: 0 });
-      const eff = (tx.amount || 0) - (tx.refundAmount || 0);
+      const parsedDate = parseDate(tx.date);
+      const d = parsedDate || new Date(0);
+      const key = parsedDate
+        ? `${parsedDate.getFullYear()}-${parsedDate.getMonth() + 1}-${parsedDate.getDate()}`
+        : 'invalid';
+      if (!groups.has(key)) groups.set(key, { key, date: d, items: [], total: 0, totalUSD: 0 });
       groups.get(key).items.push(tx);
-      groups.get(key).total += eff;
-      if (tx.currency === 'USD') {
-        groups.get(key).totalUSD += (tx.amountUSD || 0);
+      // Las compras con tarjeta y las cuotas pendientes se muestran en la
+      // lista, pero no suman al total hasta que se paga el resumen en efectivo.
+      if (!tx.excludeFromTotal) {
+        const eff = getTransactionArs(tx, dollarRate?.venta);
+        groups.get(key).total += eff;
+        if (tx.currency === 'USD') {
+          groups.get(key).totalUSD += (tx.amountUSD || 0);
+        }
       }
     });
     return Array.from(groups.values()).sort((a, b) => b.date.getTime() - a.date.getTime());
-  }, [filtered]);
+  }, [filtered, dollarRate?.venta]);
 
   // ───── Render ─────
 
@@ -188,7 +158,7 @@ const FinancesTransactionsList = ({
             <DashedAddCard
             label={isExpense ? 'Agregar gasto' : 'Agregar ingreso'}
             desc={allTransactions.length === 0 ? (isExpense ? 'Registrá tu primer gasto' : 'Registrá tu primer ingreso') : 'Registrá un nuevo movimiento'}
-            onClick={() => navigate('/nuevoMovimiento', { state: { type: isExpense ? 'expense' : 'income' } })}
+            onClick={() => navigate(paths.transactionNew, { state: { type: isExpense ? 'expense' : 'income' } })}
           />
         </Box>
       </AnimatedItem>
@@ -213,7 +183,7 @@ const FinancesTransactionsList = ({
           mb: 2,
           '& .MuiOutlinedInput-root': {
             borderRadius: 999,
-            bgcolor: alpha(theme.palette.action.hover, 0.35),
+            bgcolor: alpha('#ffffff', 0.06),
             '& fieldset': { borderColor: 'transparent' },
             '&:hover fieldset': { borderColor: alpha(accent, 0.3) },
             '&.Mui-focused fieldset': { borderColor: accent, borderWidth: 1.5 },
@@ -241,8 +211,8 @@ const FinancesTransactionsList = ({
       ) : (
         <AnimatedGroup>
           <Stack spacing={2}>
-          {groupsByDate.map((group, gi) => (
-            <AnimatedItem key={gi}>
+          {groupsByDate.map((group) => (
+            <AnimatedItem key={group.key} offsetY={4} duration={0.18}>
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1, px: 0.5 }}>
                 <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.secondary' }}>
@@ -268,14 +238,20 @@ const FinancesTransactionsList = ({
               >
                 <Stack divider={<Divider />}>
                   {group.items.map((tx, ti) => {
-                    const id = `${gi}-${ti}`;
+                    const id = `${group.key}-${ti}`;
                     const isExpanded = expandedTx === id;
                     const color = getCategoryColor(tx.category || 'default', theme, dataType);
-                    const isCreditCard = tx.paymentMethod === 'creditCard' || tx.creditCardTransaction === true;
+                    const isCardPurchase = tx.paymentMethod === 'creditCard' || tx.creditCardTransaction === true;
+                    const isCardRelated = isCardPurchase || tx.creditCardPayment === true || tx.excludeFromTotal === true;
                     const originalAmount = tx.amount || 0;
-                    const refundAmount = tx.refundAmount || 0;
-                    const effectiveAmount = originalAmount - refundAmount;
+                    const refundAmount = getRefundedAmount(tx);
+                    const effectiveAmount = Math.max(0, originalAmount - refundAmount);
                     const hasRefund = refundAmount > 0;
+                    const refundEntries = hasRefund ? getRefundEntries(tx) : [];
+                    const canRefund = isExpense
+                      && !isCardRelated
+                      && !tx.pendingImpact
+                      && getRefundableRemaining(tx) > 0;
                     const isNativeUSD = tx.currency === 'USD';
                     const amountUSD = isNativeUSD ? (tx.amountUSD || 0) : effectiveAmount / (dollarRate?.venta || 1);
 
@@ -315,7 +291,21 @@ const FinancesTransactionsList = ({
                                   }}
                                 />
                               )}
-                              {isCreditCard ? (
+                              {tx.pendingImpact && (
+                                <Chip
+                                  label="PENDIENTE"
+                                  size="small"
+                                  sx={{
+                                    height: 16,
+                                    fontSize: '0.62rem',
+                                    bgcolor: alpha(theme.palette.warning.main, 0.12),
+                                    color: theme.palette.warning.main,
+                                    fontWeight: 700,
+                                    letterSpacing: 0.3,
+                                  }}
+                                />
+                              )}
+                              {isCardPurchase ? (
                                 <CreditCardIcon sx={{ fontSize: 13, color: 'text.secondary' }} />
                               ) : (
                                 <PaymentsIcon sx={{ fontSize: 13, color: 'text.secondary' }} />
@@ -323,15 +313,46 @@ const FinancesTransactionsList = ({
                             </Box>
                           </Box>
                           <Box sx={{ textAlign: 'right' }}>
-                            <Typography variant="body2" sx={{ fontWeight: 700, color: isNativeUSD ? usdColor : accent, whiteSpace: 'nowrap' }}>
+                            <Typography variant="body2" sx={{ fontWeight: 700, color: tx.pendingImpact ? theme.palette.warning.main : (isNativeUSD ? usdColor : accent), whiteSpace: 'nowrap' }}>
                               {isNativeUSD
                                 ? `USD ${formatNumber(tx.amountUSD || 0, { abbreviate: false })}`
                                 : `$ ${formatNumber(effectiveAmount)}`}
                             </Typography>
-                            {hasRefund && (
-                              <Typography variant="caption" sx={{ color: theme.palette.success.main, fontWeight: 500 }}>
-                                Devolución $ {formatNumber(refundAmount)}
+                            {hasRefund && !isNativeUSD && (
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  display: 'block',
+                                  color: 'text.secondary',
+                                  textDecoration: 'line-through',
+                                }}
+                              >
+                                $ {formatNumber(originalAmount)}
                               </Typography>
+                            )}
+                            {tx.pendingImpact && (
+                              <Button
+                                size="small"
+                                variant="contained"
+                                onClick={(e) => handleImpact(tx, e)}
+                                disabled={impacting === tx._key}
+                                sx={{
+                                  mt: 0.75,
+                                  minHeight: 44,
+                                  py: 0.5,
+                                  px: 1.25,
+                                  minWidth: 0,
+                                  textTransform: 'none',
+                                  fontWeight: 700,
+                                  fontSize: '0.7rem',
+                                  borderRadius: 2,
+                                  bgcolor: theme.palette.warning.main,
+                                  color: '#fff',
+                                  '&:hover': { bgcolor: theme.palette.warning.dark },
+                                }}
+                              >
+                                {impacting === tx._key ? 'Pagando...' : 'Pagar'}
+                              </Button>
                             )}
                           </Box>
                         </Box>
@@ -363,31 +384,45 @@ const FinancesTransactionsList = ({
                               </Typography>
                             )}
                             <Typography variant="caption" color="text.secondary">
-                              {isCreditCard ? 'Pago con tarjeta' : 'Efectivo / pesos'}
+                              {isCardPurchase ? 'Pago con tarjeta' : 'Efectivo / pesos'}
                             </Typography>
 
-                            {tx.pendingImpact && (
-                              <Box sx={{ mt: 1 }}>
-                                <Button
-                                  size="small"
-                                  variant="contained"
-                                  startIcon={<TrendingDownIcon fontSize="small" />}
-                                  onClick={(e) => handleImpact(tx, e)}
-                                  disabled={impacting === tx._key}
-                                  sx={{
-                                    textTransform: 'none',
-                                    fontWeight: 600,
-                                    borderRadius: 2,
-                                    bgcolor: theme.palette.error.main,
-                                    '&:hover': { bgcolor: theme.palette.error.dark },
-                                  }}
-                                >
-                                  {impacting === tx._key ? 'Impactando...' : 'Impactar en ahorros'}
-                                </Button>
+                            {hasRefund && (
+                              <Box sx={{ mt: 0.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                                {refundEntries.map((refund) => (
+                                  <Box key={refund.key}>
+                                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
+                                      <Typography variant="caption" sx={{ color: theme.palette.success.main, fontWeight: 600 }}>
+                                        Devolución $ {formatNumber(refund.amount)}
+                                      </Typography>
+                                      {refund.date && (
+                                        <Typography variant="caption" color="text.secondary">
+                                          {refund.date}
+                                        </Typography>
+                                      )}
+                                    </Box>
+                                    {refund.description && (
+                                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                                        {refund.description}
+                                      </Typography>
+                                    )}
+                                  </Box>
+                                ))}
+                                {refundEntries.length > 1 && (
+                                  <Typography variant="caption" color="text.secondary">
+                                    Total devuelto: $ {formatNumber(refundAmount)}
+                                  </Typography>
+                                )}
                               </Box>
                             )}
 
-                            {isExpense && !hasRefund && !isCreditCard && (
+                            {tx.pendingImpact && (
+                              <Typography variant="caption" sx={{ color: 'warning.main', fontWeight: 600 }}>
+                                Pago programado para el {tx.date}. Al pagarlo se descuenta de ahorros.
+                              </Typography>
+                            )}
+
+                            {canRefund && (
                               <Box sx={{ mt: 1 }}>
                                 <Button
                                   size="small"
@@ -395,17 +430,18 @@ const FinancesTransactionsList = ({
                                   startIcon={<UndoIcon fontSize="small" />}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    navigate('/ProcesarDevolucion', { state: { tx } });
+                                    navigate(paths.refund, { state: { tx } });
                                   }}
                                   sx={{
                                     textTransform: 'none',
                                     fontWeight: 600,
                                     borderRadius: 2,
+                                    minHeight: 44,
                                     bgcolor: theme.palette.success.main,
                                     '&:hover': { bgcolor: theme.palette.success.dark },
                                   }}
                                 >
-                                  Devolución
+                                  {hasRefund ? 'Registrar otra devolución' : 'Registrar devolución'}
                                 </Button>
                               </Box>
                             )}

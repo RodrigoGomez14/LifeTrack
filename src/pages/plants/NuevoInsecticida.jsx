@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, Button, TextField, Card, Checkbox,
   Chip, Snackbar, Alert, alpha, Grid,
@@ -11,14 +11,16 @@ import BackspaceIcon from '@mui/icons-material/BackspaceOutlined';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
-import { addPlantActivity } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
-import { checkSearch } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addPlantActivities } from '../../services/plants';
+import { selectableProps } from '../../utils/keyboard';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat, ReviewDateRow } from '../../design-system';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import { getAmbientPlants } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
 
 const COLOR = '#FF5722';
 const STEPS = 6;
@@ -46,11 +48,10 @@ const formatDate = (date) => {
 const NuevoInsecticida = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
-  const dateParam = new URLSearchParams(location.search).get('date') || '';
+  const plantId = searchParams.get('plantId') || '';
 
   const [step, setStep] = useState(0);
   const [selectedPlantIds, setSelectedPlantIds] = useState(new Set(plantId ? [plantId] : []));
@@ -59,22 +60,22 @@ const NuevoInsecticida = () => {
   const [amountStr, setAmountStr] = useState('');
   const [appMethod, setAppMethod] = useState('');
   const [notes, setNotes] = useState('');
-  const [fecha, setFecha] = useState(() => {
-    if (dateParam) {
-      const [d, m, y] = dateParam.split('/');
-      return new Date(+y, +m - 1, +d);
-    }
-    return new Date();
-  });
+  // La fecha arranca en hoy aunque el wizard se abra desde un día histórico.
+  // Sólo se puede cambiar en el paso de revisión.
+  const [fecha, setFecha] = useState(() => new Date());
   const [submitting, setSubmitting] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
 
-  const activePlants = userData?.plants?.active
-    ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
-    : [];
+  const activePlants = useMemo(
+    () => (userData?.plants?.active
+      ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
+      : []),
+    [userData?.plants?.active]
+  );
 
   const filteredPlants = useMemo(() => getAmbientPlants(activePlants, plantId), [activePlants, plantId]);
+  const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
   const insectLibrary = useMemo(() => {
     if (!userData?.plants?.aditives?.insecticidas) return [];
@@ -106,17 +107,15 @@ const NuevoInsecticida = () => {
     });
   };
 
+  const { handleKeyPress: pressKey } = useNumericKeypad({
+    value: amountStr,
+    onChange: setAmountStr,
+    active: step === 3,
+  });
+
   const handleKeyPress = (key) => {
     amountTouchedRef.current = true;
-    if (key === 'backspace') { setAmountStr((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (amountStr.includes(',')) return;
-      if (!amountStr) { setAmountStr('0,'); return; }
-      setAmountStr(amountStr + ','); return;
-    }
-    if (amountStr === '0' && key !== ',') { setAmountStr(key); return; }
-    if (amountStr.includes(',')) { const d = amountStr.split(',')[1]; if (d.length >= 2) return; }
-    setAmountStr(amountStr + key);
+    pressKey(key);
   };
 
   // Al entrar al step 3 (numpad), setear valor por defecto si el usuario no editó manualmente
@@ -140,17 +139,13 @@ const NuevoInsecticida = () => {
     try {
       const date = formatDate(fecha);
       const trimmedNotes = notes.trim();
-      const promises = [];
-      for (const id of selectedPlantIds) {
-        promises.push(addPlantActivity(id, 'insecticides', {
-          date,
-          treatmentType,
-          appMethod,
-          insecticides: [{ name: selectedInsecticide.name, dosis: `${parsedAmount} Ml/L` }],
-          notes: trimmedNotes || null,
-        }));
-      }
-      await Promise.all(promises);
+      await addPlantActivities(Array.from(selectedPlantIds), 'insecticides', {
+        date,
+        treatmentType,
+        appMethod,
+        insecticides: [{ name: selectedInsecticide.name, dosis: `${parsedAmount} Ml/L` }],
+        notes: trimmedNotes || null,
+      });
       setSavedSnapshot({
         treatmentType,
         insecticideName: selectedInsecticide.name,
@@ -211,7 +206,12 @@ const NuevoInsecticida = () => {
           <Card
             key={opt.value}
             variant="outlined"
-            onClick={() => onSelect(opt.value)}
+            {...selectableProps({
+              role: 'radio',
+              selected: isSel,
+              onActivate: () => onSelect(opt.value),
+              label: opt.label,
+            })}
             sx={{
               display: 'flex',
               alignItems: 'center',
@@ -227,7 +227,7 @@ const NuevoInsecticida = () => {
               '&:hover': { borderColor: alpha(COLOR, 0.5) },
             }}
           >
-            <Checkbox checked={isSel} sx={{ color: isSel ? COLOR : 'text.disabled' }} />
+            <Checkbox checked={isSel} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: isSel ? COLOR : 'text.disabled' }} />
             <Typography variant="body2" sx={{ fontWeight: isSel ? 700 : 500 }}>
               {opt.label}
             </Typography>
@@ -239,7 +239,7 @@ const NuevoInsecticida = () => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : (step === 3 && parsedAmount > 0 ? goNext : (step === 5 ? handleSubmit : undefined))}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -348,45 +348,68 @@ const NuevoInsecticida = () => {
             {step === 5 && (
               <AnimatedGroup sx={{ px: 3, pb: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
                 <AnimatedItem>
-                  <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Revisar</Typography>
+                  <ReviewHeader />
                 </AnimatedItem>
 
                 <AnimatedItem>
-                  <ReviewCard color={COLOR}>
-                    <ReviewRow label="Tipo" color={COLOR}>{treatmentType}</ReviewRow>
-                    <ReviewRow label="Insecticida" value={selectedInsecticide?.name} />
-                    <ReviewRow label="Dosis" color={COLOR}>{`${parsedAmount} Ml/L`}</ReviewRow>
-                    <ReviewRow label="Método" value={appMethod} />
-                    <ReviewRow label="Fecha">
-                      <Box sx={{ maxWidth: 160 }}>
-                        <DatePicker
-                          value={fecha}
-                          onChange={(date) => date && setFecha(date)}
-                          slotProps={{
-                            textField: {
-                              size: 'small',
-                              sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } },
-                            },
-                          }}
+                  <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                      {selectedPlants.map((p) => (
+                        <Chip
+                          key={p.id}
+                          label={p.name}
+                          size="small"
+                          sx={{ bgcolor: alpha(COLOR, 0.1), color: COLOR, fontWeight: 600 }}
                         />
-                      </Box>
-                    </ReviewRow>
-                  </ReviewCard>
+                      ))}
+                    </Box>
+                  </ReviewSection>
                 </AnimatedItem>
 
                 <AnimatedItem>
-                  <Card variant="outlined" sx={{ p: 2.5, borderRadius: 2 }}>
-                    <TextField
-                      label="Nota (opcional)"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      fullWidth
-                      multiline
-                      rows={3}
-                      placeholder="Ej: Aplicación foliar preventiva..."
-                      sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
-                    />
-                  </Card>
+                  <ReviewSection label="FECHA">
+                    <ReviewDateRow>
+                      <DatePicker
+                        value={fecha}
+                        onChange={(date) => date && setFecha(date)}
+                        slotProps={{
+                          textField: {
+                            size: 'small',
+                            sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } },
+                          },
+                        }}
+                      />
+                    </ReviewDateRow>
+                  </ReviewSection>
+                </AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label="APLICACIÓN">
+                    <ReviewStatGrid>
+                      <ReviewStat label="Insecticida" value={selectedInsecticide?.name || '—'} color={COLOR} valueSx={{ fontSize: '1.1rem' }} />
+                      <ReviewStat label="Dosis" value={parsedAmount} sub="ml/L" color={COLOR} />
+                      <ReviewStat label="Tipo" value={treatmentType || '—'} color={COLOR} />
+                      <ReviewStat label="Método" value={appMethod || '—'} color={COLOR} />
+                    </ReviewStatGrid>
+                  </ReviewSection>
+                </AnimatedItem>
+
+                <AnimatedItem>
+                  <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>
+                    NOTA (OPCIONAL)
+                  </Typography>
+                  <TextField
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    fullWidth
+                    multiline
+                    minRows={1}
+                    maxRows={4}
+                    size="small"
+                    placeholder="Ej: Aplicación foliar preventiva..."
+                    inputProps={{ 'aria-label': 'Nota' }}
+                    sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+                  />
                 </AnimatedItem>
               </AnimatedGroup>
             )}
@@ -420,7 +443,7 @@ const NuevoInsecticida = () => {
           </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

@@ -15,11 +15,14 @@ import {
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import { addHabit } from '../../services/habits';
+import { selectableProps } from '../../utils/keyboard';
 import { getCurrentUser } from '../../services/auth';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewSection, ReviewStatGrid, ReviewStat, ReviewInfoList, ReviewInfoRow } from '../../design-system';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RepeatIcon from '@mui/icons-material/Repeat';
@@ -82,10 +85,10 @@ const SectionLabel = ({ children }) => (
 );
 
 // Fila de selección única, mismo lenguaje que los demás wizards.
-const SelectRow = ({ selected, accent, onClick, left, primary, secondary }) => (
+const SelectRow = ({ selected, accent, onClick, left, primary, secondary, role = 'radio' }) => (
   <Card
     variant="outlined"
-    onClick={onClick}
+    {...selectableProps({ role, selected, onActivate: onClick, label: primary })}
     sx={{
       display: 'flex',
       alignItems: 'center',
@@ -114,6 +117,7 @@ const SelectRow = ({ selected, accent, onClick, left, primary, secondary }) => (
     </Box>
     <Checkbox
       checked={!!selected}
+      inputProps={{ tabIndex: -1, 'aria-hidden': true }}
       sx={{ color: selected ? accent : 'text.disabled', '&.Mui-checked': { color: accent } }}
     />
   </Card>
@@ -188,6 +192,7 @@ const NewHabit = () => {
       setSavedSnapshot({ name, frequency, difficulty, color, reminder, reminderTime });
     } catch {
       setSnack('Error al crear el hábito');
+    } finally {
       setSaving(false);
     }
   };
@@ -234,7 +239,7 @@ const NewHabit = () => {
         >
           Crear otro
         </Button>
-        <Button onClick={() => navigate('/Habitos')} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>
+        <Button onClick={() => navigate(paths.habits)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>
           Volver a Hábitos
         </Button>
       </AnimatedSuccess>
@@ -245,17 +250,12 @@ const NewHabit = () => {
   const diffInfo = getDifficultyInfo(difficulty);
 
   return (
-    <Box
-      sx={{
-        position: 'fixed',
-        inset: 0,
-        bgcolor: 'background.default',
-        userSelect: 'none',
-        display: 'flex',
-        flexDirection: 'column',
-        zIndex: theme.zIndex.modal,
-      }}
-    >
+    <WizardShell busy={saving} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(paths.habits)} onEnter={savedSnapshot ? undefined : () => {
+      if (step < STEPS_TOTAL - 1) {
+        const blocked = step === 0 ? !name.trim() : step === 1 ? !isFrequencyValid() : false;
+        if (!blocked) goNext();
+      } else if (isFormValid()) saveHabit();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -272,7 +272,7 @@ const NewHabit = () => {
             <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'center' }}>
               Nuevo hábito
             </Typography>
-            <IconButton onClick={() => navigate('/Habitos')} size="small" sx={{ color: 'text.secondary' }}>
+            <IconButton onClick={() => navigate(paths.habits)} size="small" sx={{ color: 'text.secondary' }}>
               <CloseIcon />
             </IconButton>
           </Box>
@@ -358,6 +358,7 @@ const NewHabit = () => {
                               key={day.value}
                               label={day.label}
                               onClick={() => handleDayToggle(day.value)}
+                              data-wizard-list-item=""
                               size="small"
                               variant={selected ? 'filled' : 'outlined'}
                               sx={{ fontWeight: 600, ...(selected ? { bgcolor: alpha(ACCENT, 0.15), color: ACCENT } : {}) }}
@@ -381,6 +382,7 @@ const NewHabit = () => {
                               key={day}
                               label={day}
                               onClick={() => handleMonthlyDayToggle(day)}
+                              data-wizard-list-item=""
                               size="small"
                               variant={selected ? 'filled' : 'outlined'}
                               sx={{ minWidth: 40, fontWeight: 600, ...(selected ? { bgcolor: alpha(ACCENT, 0.15), color: ACCENT } : {}) }}
@@ -405,6 +407,7 @@ const NewHabit = () => {
                                 key={idx + 1}
                                 label={month.substring(0, 3)}
                                 onClick={() => handleYearlyMonthToggle(idx + 1)}
+                                data-wizard-list-item=""
                                 size="small"
                                 variant={selected ? 'filled' : 'outlined'}
                                 sx={{ fontWeight: 600, ...(selected ? { bgcolor: alpha(ACCENT, 0.15), color: ACCENT } : {}) }}
@@ -425,6 +428,7 @@ const NewHabit = () => {
                                 key={day}
                                 label={day}
                                 onClick={() => handleYearlyDayToggle(day)}
+                                data-wizard-list-item=""
                                 size="small"
                                 variant={selected ? 'filled' : 'outlined'}
                                 sx={{ minWidth: 40, fontWeight: 600, ...(selected ? { bgcolor: alpha(ACCENT, 0.15), color: ACCENT } : {}) }}
@@ -486,6 +490,7 @@ const NewHabit = () => {
                     selected={reminder}
                     accent={ACCENT}
                     onClick={() => setReminder(!reminder)}
+                    role="checkbox"
                     left={
                       <Avatar
                         sx={{
@@ -551,43 +556,42 @@ const NewHabit = () => {
                 </AnimatedGroup>
 
                 <AnimatedItem>
-                  <SectionLabel>RESUMEN</SectionLabel>
+                  <ReviewSection label="HÁBITO">
+                    <ReviewInfoList>
+                      <ReviewInfoRow label="Nombre" value={name} />
+                    </ReviewInfoList>
+                  </ReviewSection>
                 </AnimatedItem>
+
                 <AnimatedItem>
-                  <Box sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 3, overflow: 'hidden' }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, px: 2.5, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                      <Typography variant="body2" color="text.secondary">Nombre</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 600, textAlign: 'right' }}>{name}</Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, px: 2.5, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                      <Typography variant="body2" color="text.secondary">Frecuencia</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{freqLabel}</Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, px: 2.5, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                      <Typography variant="body2" color="text.secondary">Dificultad</Typography>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                        <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: diffInfo.color }} />
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                          {diffInfo.label} ({diffInfo.multiplier}x)
-                        </Typography>
-                      </Box>
-                    </Box>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, px: 2.5, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                      <Typography variant="body2" color="text.secondary">Recordatorio</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                        {reminder ? `Activado (${reminderTime})` : 'Desactivado'}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, px: 2.5, py: 1.5 }}>
-                      <Typography variant="body2" color="text.secondary">Color</Typography>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: theme.palette[color]?.main || theme.palette.primary.main }} />
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                          {colorOptions.find((o) => o.value === color)?.label}
-                        </Typography>
-                      </Box>
-                    </Box>
-                  </Box>
+                  <ReviewSection label="RESUMEN">
+                    <ReviewStatGrid>
+                      <ReviewStat
+                        label="Frecuencia"
+                        value={freqLabel}
+                        color={ACCENT}
+                        valueSx={{ fontSize: '1.1rem' }}
+                      />
+                      <ReviewStat
+                        label="Dificultad"
+                        value={`${diffInfo.label} (${diffInfo.multiplier}x)`}
+                        color={diffInfo.color}
+                        valueSx={{ fontSize: '1.1rem' }}
+                      />
+                      <ReviewStat
+                        label="Recordatorio"
+                        value={reminder ? reminderTime : 'Desactivado'}
+                        color={ACCENT}
+                        valueSx={{ fontSize: '1.1rem' }}
+                      />
+                      <ReviewStat
+                        label="Color"
+                        value={colorOptions.find((o) => o.value === color)?.label || '—'}
+                        color={theme.palette[color]?.main || theme.palette.primary.main}
+                        valueSx={{ fontSize: '1.1rem' }}
+                      />
+                    </ReviewStatGrid>
+                  </ReviewSection>
                 </AnimatedItem>
               </AnimatedGroup>
             )}
@@ -618,7 +622,7 @@ const NewHabit = () => {
           {snack}
         </Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
   );
 };
 

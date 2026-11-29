@@ -1,21 +1,23 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
-  Box, Typography, Card, Avatar, IconButton, Snackbar, Alert, Button, Checkbox, alpha,
+  Box, Typography, Card, Avatar, IconButton, Snackbar, Alert, Button, Checkbox, Chip, alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
 import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { updatePlant } from '../../services/plants';
-import { checkSearch } from '../../utils';
+import { paths } from '../../navigation/paths';
+import { selectableProps } from '../../utils/keyboard';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import { getAmbientPlants } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat } from '../../design-system';
 
 const STEPS = 3;
 const COLOR = '#3f51b5';
@@ -25,10 +27,8 @@ const CAPACITY = 4;
 const CambiarAmbiente = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
-
-  const plantId = checkSearch(location.search);
+  const { plantId } = useParams();
+  const userData = useUserDataSlices('plants');
 
   const activePlants = useMemo(
     () => (userData?.plants?.active ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p })) : []),
@@ -53,8 +53,13 @@ const CambiarAmbiente = () => {
   const goNext = () => setStep((s) => Math.min(s + 1, STEPS - 1));
   const goBack = () => setStep((s) => Math.max(s - 1, 0));
 
-  // Filtramos por el ambiente de la planta de origen (independiente de la selección).
-  const filteredPlants = useMemo(() => getAmbientPlants(activePlants, plantId), [activePlants, plantId]);
+  // Filtramos por el ambiente de la planta de origen (independiente de la selección)
+  // y sacamos las cosechadas: al cambiar de etapa a Secado/Curado se les limpia el
+  // `ambienteId`, así que caen en "Sin ambiente" y no deben poder reasignarse.
+  const filteredPlants = useMemo(
+    () => getAmbientPlants(activePlants, plantId, { excludeHarvested: true }),
+    [activePlants, plantId]
+  );
 
   const currentDestLabel =
     ambienteId === NONE
@@ -133,7 +138,7 @@ const CambiarAmbiente = () => {
         >
           Cargar otro
         </Button>
-        <Button onClick={() => navigate('/plantas')} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>
+        <Button onClick={() => navigate(paths.plants)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>
           Volver a Plantas
         </Button>
       </AnimatedSuccess>
@@ -145,7 +150,13 @@ const CambiarAmbiente = () => {
   const renderOption = ({ id, icon: Icon, title, subtitle, selected, disabled, onClick }) => (
     <Card
       variant="outlined"
-      onClick={disabled ? undefined : onClick}
+      {...selectableProps({
+        role: 'radio',
+        selected,
+        disabled,
+        onActivate: onClick,
+        label: title,
+      })}
       sx={{
         display: 'flex',
         alignItems: 'center',
@@ -172,12 +183,17 @@ const CambiarAmbiente = () => {
           <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{subtitle}</Typography>
         )}
       </Box>
-      <Checkbox checked={selected} disabled={disabled} sx={{ color: selected ? colorFor(id) : 'text.disabled' }} />
+      <Checkbox checked={selected} disabled={disabled} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: selected ? colorFor(id) : 'text.disabled' }} />
     </Card>
   );
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step < STEPS - 1) {
+        if (step === 0 && !selectedPlantIds.size) return;
+        goNext();
+      } else handleConfirm();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -218,7 +234,7 @@ const CambiarAmbiente = () => {
                       No tenés ambientes creados.
                       <Box
                         component="span"
-                        onClick={() => navigate('/ambientes')}
+                        onClick={() => navigate(paths.environments)}
                         sx={{ color: 'primary.main', fontWeight: 600, cursor: 'pointer', ml: 0.5 }}
                       >
                         Crear uno
@@ -266,20 +282,34 @@ const CambiarAmbiente = () => {
             )}
 
             {step === 2 && (
-              <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
                 <AnimatedItem>
-                  <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography>
+                  <ReviewHeader title="Confirmar" />
                 </AnimatedItem>
+
                 <AnimatedItem>
-                  <ReviewCard color={COLOR}>
-                    <ReviewRow label="Plantas" value={selectedPlantIds.size} />
-                    <ReviewRow label="Ambiente destino" color={ambienteId === NONE ? 'text.secondary' : COLOR}>
-                      {currentDestLabel}
-                    </ReviewRow>
-                    {selectedPlants.map((p) => (
-                      <ReviewRow key={p.id} label={p.name} value={p.etapa} color="text.secondary" />
-                    ))}
-                  </ReviewCard>
+                  <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                      {selectedPlants.map((p) => (
+                        <Chip
+                          key={p.id}
+                          label={p.name}
+                          size="small"
+                          sx={{ bgcolor: alpha(COLOR, 0.1), color: COLOR, fontWeight: 600 }}
+                        />
+                      ))}
+                    </Box>
+                  </ReviewSection>
+                </AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label="DESTINO">
+                    <ReviewStat
+                      label="Ambiente"
+                      value={currentDestLabel}
+                      color={ambienteId === NONE ? '#888' : COLOR}
+                    />
+                  </ReviewSection>
                 </AnimatedItem>
               </AnimatedGroup>
             )}
@@ -296,7 +326,7 @@ const CambiarAmbiente = () => {
           </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
   );
 };
 

@@ -3,7 +3,7 @@ import Layout from '../../components/layout/Layout';
 import { FinancesPage } from './Finances';
 
 const Ingresos = () => (
-  <Layout title="Ingresos">
+  <Layout>
     <FinancesPage dataType="incomes" title="Ingresos" />
   </Layout>
 );

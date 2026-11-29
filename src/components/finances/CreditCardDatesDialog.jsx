@@ -3,11 +3,10 @@ import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Typography, Stack,
 } from '@mui/material';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
-import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
-import dayjs from 'dayjs';
-import 'dayjs/locale/es';
+import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
+import { es } from 'date-fns/locale';
 import { useTheme } from '@mui/material/styles';
-import { parseFlexibleDate } from './creditCardsHelpers';
+import { parseDate, toISODate } from '../../utils';
 
 // Diálogo para editar las fechas de cierre/vencimiento de un período puntual.
 // Se usa tocando el bloque CIERRE/VENCE en el detalle de la tarjeta, y permite
@@ -42,8 +41,8 @@ const CreditCardDatesDialog = ({
 
   const shouldDisableDueDate = (d) => {
     if (!closingDate) return false;
-    const closing = parseFlexibleDate(closingDate);
-    return !!(closing && d.toDate() < closing);
+    const closing = parseDate(closingDate);
+    return !!(closing && d < closing);
   };
 
   const handleSave = () => {
@@ -61,22 +60,22 @@ const CreditCardDatesDialog = ({
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
           {periodLabel}
         </Typography>
-        <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="es">
+        <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
           <Stack spacing={2}>
             <Box>
               <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Fecha de cierre</Typography>
               <DatePicker
-                value={closingDate ? dayjs(closingDate) : null}
-                onChange={(d) => { if (d) { setClosingDate(d.format('YYYY-MM-DD')); setError(''); } }}
-                format="DD/MM/YYYY"
+                value={parseDate(closingDate)}
+                onChange={(d) => { if (d) { setClosingDate(toISODate(d)); setError(''); } }}
+                format="dd/MM/yyyy"
                 slotProps={pickerSlotProps}
               />
             </Box>
             <Box>
               <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Fecha de vencimiento</Typography>
               <DatePicker
-                value={dueDate ? dayjs(dueDate) : null}
-                onChange={(d) => { if (d) { setDueDate(d.format('YYYY-MM-DD')); setError(''); } }}
+                value={parseDate(dueDate)}
+                onChange={(d) => { if (d) { setDueDate(toISODate(d)); setError(''); } }}
                 format="DD/MM/YYYY"
                 shouldDisableDate={shouldDisableDueDate}
                 slotProps={pickerSlotProps}

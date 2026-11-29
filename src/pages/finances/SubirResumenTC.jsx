@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Snackbar, Alert } from '@mui/material';
-import Layout from '../../components/layout/Layout';
+import { backNavigationState } from '../../navigation/backNavigation';
+import { paths, withQuery } from '../../navigation/paths';
 import TarjetasUploadWizard from '../../components/finances/TarjetasUploadWizard';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { getMonthName } from '../../utils';
 import {
   defaultClosingDateString,
@@ -14,7 +15,7 @@ const SubirResumenTC = () => {
   const navigate = useNavigate();
   const { cardId } = useParams();
   const [searchParams] = useSearchParams();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('creditCards');
 
   const now = new Date();
   const mes = parseInt(searchParams.get('mes') || '', 10) || now.getMonth() + 1;
@@ -41,16 +42,17 @@ const SubirResumenTC = () => {
 
   const from = searchParams.get('from');
   const backUrl = from === 'tarjetas'
-    ? '/tarjetas'
-    : `/tarjeta?id=${cardId}&mes=${mes}&anio=${anio}`;
-  const handleClose = () => navigate(backUrl);
+    ? withQuery(paths.cards, { mes, anio })
+    : withQuery(paths.card(cardId), { mes, anio });
+  const goBack = () => navigate(backUrl, { state: backNavigationState() });
+  const handleClose = () => goBack();
   const handleSuccess = (msg) => {
     showAlert(msg, 'success');
-    setTimeout(() => navigate(backUrl), 800);
+    setTimeout(goBack, 800);
   };
 
   return (
-    <Layout title="Subir resumen" showBack onBack={handleClose}>
+    <>
       <TarjetasUploadWizard
         cardId={cardId}
         yearMonth={yearMonth}
@@ -69,7 +71,7 @@ const SubirResumenTC = () => {
         <Alert onClose={() => setSnackbar((s) => ({ ...s, open: false }))} severity={snackbar.severity}
           variant="filled" sx={{ width: '100%', borderRadius: 2 }}>{snackbar.message}</Alert>
       </Snackbar>
-    </Layout>
+    </>
   );
 };
 

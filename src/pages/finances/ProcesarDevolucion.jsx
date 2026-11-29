@@ -1,19 +1,22 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box, Typography, IconButton, TextField, Grid, Card, Button, Chip,
   Snackbar, Alert, alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat, ReviewInfoList, ReviewInfoRow } from '../../design-system';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import BackspaceIcon from '@mui/icons-material/BackspaceOutlined';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { bulkUpdate, generateKey } from '../../services/database';
-import { formatAmount, getDate } from '../../utils';
+import { buildRefundUpdates, getRefundedAmount, getRefundableRemaining } from '../../domain/finances/refunds';
+import { formatAmount, getDate, toISODate } from '../../utils';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
 
 const COLOR = '#4CAF50';
 const STEPS = 3;
@@ -23,7 +26,7 @@ const ProcesarDevolucion = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('savings');
 
   const tx = location.state?.tx;
   const currentSavings = userData?.savings?.amountARS || 0;
@@ -35,17 +38,20 @@ const ProcesarDevolucion = () => {
   const [snack, setSnack] = useState('');
   const [savedSnapshot, setSavedSnapshot] = useState(null);
 
-  const handleKeyPress = useCallback((key) => {
-    if (key === 'backspace') { setAmount((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (amount.includes(',')) return;
-      if (!amount) { setAmount('0,'); return; }
-      setAmount(amount + ','); return;
-    }
-    if (amount === '0' && key !== ',') { setAmount(key); return; }
-    if (amount.includes(',')) { const decimals = amount.split(',')[1]; if (decimals.length >= 2) return; }
-    setAmount(amount + key);
-  }, [amount]);
+  const refundAmount = parseFloat(amount.replace(',', '.')) || 0;
+  const originalAmount = tx?.amount || 0;
+  const alreadyRefunded = getRefundedAmount(tx);
+  const refundableRemaining = getRefundableRemaining(tx);
+  const isValid = refundAmount > 0 && refundAmount <= refundableRemaining;
+
+  const goNext = () => setStep((s) => Math.min(s + 1, STEPS - 1));
+  const goBack = () => setStep((s) => Math.max(s - 1, 0));
+
+  const { handleKeyPress } = useNumericKeypad({
+    value: amount,
+    onChange: setAmount,
+    active: step === 0 && !!tx,
+  });
 
   if (!tx) {
     return (
@@ -57,14 +63,8 @@ const ProcesarDevolucion = () => {
     );
   }
 
-  const refundAmount = parseFloat(amount.replace(',', '.')) || 0;
-  const originalAmount = tx.amount || 0;
-  const isValid = refundAmount > 0 && refundAmount <= originalAmount;
   const newSavings = currentSavings + refundAmount;
   const deltaText = `+ ${formatAmount(refundAmount)}`;
-
-  const goNext = () => setStep((s) => Math.min(s + 1, STEPS - 1));
-  const goBack = () => setStep((s) => Math.max(s - 1, 0));
 
   const handleAmountPaste = (raw) => {
     const cleaned = raw.replace(/[^\d,.]/g, '');
@@ -84,23 +84,39 @@ const ProcesarDevolucion = () => {
     if (!isValid || !tx._key) return;
     setSubmitting(true);
     try {
-      const updates = {};
-      updates[`expenses/${tx._key}/refundAmount`] = refundAmount;
-      updates[`expenses/${tx._key}/refundDescription`] = description.trim();
-      updates[`expenses/${tx._key}/refundDate`] = getDate();
-      updates[`expenses/${tx._key}/hasRefund`] = true;
-      updates['savings/amountARS'] = newSavings;
+      const refundDate = getDate();
+      const refundDateISO = toISODate(refundDate);
+      const hasStoredRefunds = !!tx.refunds && Object.keys(tx.refunds).length > 0;
+      const previousRefund = alreadyRefunded > 0 && !hasStoredRefunds
+        ? {
+          amount: alreadyRefunded,
+          date: tx.refundDate,
+          dateISO: tx.refundDateISO,
+          description: tx.refundDescription,
+        }
+        : null;
 
-      const historyKey = generateKey('savings/amountARSHistory');
-      updates[`savings/amountARSHistory/${historyKey}`] = {
-        date: getDate(),
+      const { updates, totalRefunded, newSavings: updatedSavings } = buildRefundUpdates({
+        expenseKey: tx._key,
         amount: refundAmount,
-        newTotal: newSavings,
-        description: `Devolución: ${description.trim()}`,
-      };
+        alreadyRefunded,
+        currentSavings,
+        refundKey: generateKey(`expenses/${tx._key}/refunds`),
+        savingsHistoryKey: generateKey('savings/amountARSHistory'),
+        date: refundDate,
+        dateISO: refundDateISO,
+        description: description.trim(),
+        previousRefund,
+      });
 
       await bulkUpdate(updates);
-      setSavedSnapshot({ refundAmount, originalAmount, description: description.trim(), newSavings });
+      setSavedSnapshot({
+        refundAmount,
+        originalAmount,
+        totalRefunded,
+        description: description.trim(),
+        newSavings: updatedSavings,
+      });
     } catch {
       setSnack('Error al procesar');
     }
@@ -110,27 +126,32 @@ const ProcesarDevolucion = () => {
   if (savedSnapshot) {
     const snap = savedSnapshot;
     return (
-      <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', zIndex: theme.zIndex.modal }}>
-        <AnimatedSuccess color={COLOR} title="¡Devolución procesada!">
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-            {formatAmount(snap.refundAmount)} de {formatAmount(snap.originalAmount)}
-          </Typography>
-          {snap.description && (
-            <Typography variant="caption" color="text.disabled" sx={{ mb: 3, display: 'block' }}>"{snap.description}"</Typography>
-          )}
-          <Chip label={`Ahorros  ${formatAmount(snap.newSavings)}`}
-            sx={{ bgcolor: alpha(COLOR, 0.08), color: COLOR, fontWeight: 600, px: 1, mb: 4 }} />
-          <Button fullWidth variant="contained" size="large" onClick={() => navigate(-1)}
-            sx={{ maxWidth: 320, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { bgcolor: '#388E3C' } }}>
-            Volver
-          </Button>
-        </AnimatedSuccess>
-      </Box>
+      <WizardShell bare onClose={() => navigate(-1)}>
+        <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', zIndex: theme.zIndex.modal }}>
+          <AnimatedSuccess color={COLOR} title="¡Devolución procesada!">
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              + {formatAmount(snap.refundAmount)} devueltos
+            </Typography>
+            <Typography variant="caption" color="text.disabled" sx={{ display: 'block' }}>
+              Acumulado: {formatAmount(snap.totalRefunded)} de {formatAmount(snap.originalAmount)}
+            </Typography>
+            {snap.description && (
+              <Typography variant="caption" color="text.disabled" sx={{ mb: 3, display: 'block' }}>"{snap.description}"</Typography>
+            )}
+            <Chip label={`Ahorros  ${formatAmount(snap.newSavings)}`}
+              sx={{ bgcolor: alpha(COLOR, 0.08), color: COLOR, fontWeight: 600, px: 1, mb: 4 }} />
+            <Button fullWidth variant="contained" size="large" onClick={() => navigate(-1)}
+              sx={{ maxWidth: 320, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { bgcolor: '#388E3C' } }}>
+              Volver
+            </Button>
+          </AnimatedSuccess>
+        </Box>
+      </WizardShell>
     );
   }
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={isValid ? (step < STEPS - 1 ? goNext : handleSubmit) : undefined}>
       {/* Header */}
       <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
         {step > 0 ? <IconButton onClick={goBack} size="small"><ArrowBackIcon /></IconButton> : <Box sx={{ width: 36 }} />}
@@ -151,8 +172,13 @@ const ProcesarDevolucion = () => {
                   {amountDisplay}
                 </Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ mt: 1 }}>
-                  Máximo: {formatAmount(originalAmount)}
+                  Máximo: {formatAmount(refundableRemaining)}
                 </Typography>
+                {alreadyRefunded > 0 && (
+                  <Typography variant="caption" color="text.disabled">
+                    Ya devuelto: {formatAmount(alreadyRefunded)} de {formatAmount(originalAmount)}
+                  </Typography>
+                )}
               </Box>
             </AnimatedItem>
 
@@ -194,45 +220,51 @@ const ProcesarDevolucion = () => {
 
         {/* ── STEP 3: Confirmación ──────────────────────────────────────── */}
         {step === 2 && (
-          <AnimatedGroup sx={{ px: 3, pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <AnimatedGroup sx={{ px: 3, pt: 2, pb: 2, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
             <AnimatedItem>
-              <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar devolución</Typography>
+              <ReviewHeader title="Confirmar devolución" />
             </AnimatedItem>
 
-            <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 3, overflow: 'hidden' }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1.5, px: 2.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                  <Typography variant="body2" color="text.secondary">Gasto original</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600, color: theme.palette.error.main }}>{formatAmount(originalAmount)}</Typography>
-                </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1.5, px: 2.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                  <Typography variant="body2" color="text.secondary">Devolución</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600, color: COLOR }}>+ {formatAmount(refundAmount)}</Typography>
-                </Box>
-                {description.trim() && (
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1.5, px: 2.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                    <Typography variant="body2" color="text.secondary">Nota</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 500, maxWidth: '60%', textAlign: 'right' }}>{description}</Typography>
-                  </Box>
-                )}
-            </Card></AnimatedItem>
+            <AnimatedItem>
+              <ReviewSection label="DEVOLUCIÓN">
+                <ReviewStatGrid>
+                  <ReviewStat label="Gasto original" value={formatAmount(originalAmount)} color="error" />
+                  <ReviewStat label={alreadyRefunded > 0 ? 'Esta devolución' : 'Devolución'} value={`+ ${formatAmount(refundAmount)}`} color={COLOR} />
+                </ReviewStatGrid>
+              </ReviewSection>
+            </AnimatedItem>
 
-            {/* Ahorros */}
-            <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${alpha(COLOR, 0.2)}`, borderRadius: 3, overflow: 'hidden', bgcolor: alpha(COLOR, 0.04) }}>
-              <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5, textAlign: 'center' }}>
-                <Typography variant="caption" color="text.secondary">Ahorros actuales</Typography>
-                <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}>{formatAmount(currentSavings)}</Typography>
-                <Box sx={{ display: 'inline-block', bgcolor: alpha(COLOR, 0.1), borderRadius: 2, px: 1.5, py: 0.25, mt: 0.75 }}>
-                  <Typography variant="caption" sx={{ color: COLOR, fontWeight: 600 }}>{deltaText}</Typography>
-                </Box>
-              </Box>
-              <Box sx={{ borderTop: `1px solid ${alpha(COLOR, 0.1)}`, mx: 2.5 }} />
-              <Box sx={{ px: 2.5, py: 2.5, textAlign: 'center' }}>
-                <Typography variant="caption" color="text.secondary">Nuevos ahorros</Typography>
-                <Typography variant="h6" sx={{ fontWeight: 700, color: COLOR, mt: 0.25 }}>{formatAmount(newSavings)}</Typography>
-              </Box>
-            </Card></AnimatedItem>
+            <AnimatedItem>
+              <ReviewSection label="DETALLE">
+                <ReviewInfoList>
+                  {alreadyRefunded > 0 && (
+                    <ReviewInfoRow label="Ya devuelto" value={formatAmount(alreadyRefunded)} />
+                  )}
+                  {alreadyRefunded > 0 && (
+                    <ReviewInfoRow
+                      label="Quedará por devolver"
+                      value={formatAmount(Math.max(0, originalAmount - alreadyRefunded - refundAmount))}
+                    />
+                  )}
+                  <ReviewInfoRow label="Fecha" value={getDate()} />
+                  {description.trim() && <ReviewInfoRow label="Nota" value={description.trim()} />}
+                </ReviewInfoList>
+              </ReviewSection>
+            </AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label="IMPACTO">
+                <ReviewStat
+                  label="Ahorros"
+                  value={formatAmount(newSavings)}
+                  sub={`antes ${formatAmount(currentSavings)} · ${deltaText}`}
+                  color={COLOR}
+                />
+              </ReviewSection>
+            </AnimatedItem>
           </AnimatedGroup>
-        )}      </Box>
+        )}
+      </Box>
 
       {step < STEPS - 1 ? (
         <WizardFooter label="Siguiente →" disabled={step === 0 ? !isValid : false} onClick={goNext} color={COLOR} />
@@ -243,7 +275,7 @@ const ProcesarDevolucion = () => {
       <Snackbar open={!!snack} autoHideDuration={3000} onClose={() => setSnack('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity={snack === 'Error al procesar' ? 'error' : 'success'} variant="filled" onClose={() => setSnack('')} sx={{ borderRadius: 2 }}>{snack}</Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
   );
 };
 

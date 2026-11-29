@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
-  Typography, TextField, Button, Snackbar, Alert,
+  Box, Typography, TextField, Button, Snackbar, Alert, Checkbox,
+  FormControlLabel,
 } from '@mui/material';
 import { addNutriente } from '../../services/plants';
 import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
@@ -15,6 +17,7 @@ const CrearNutriente = () => {
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
+  const [foliar, setFoliar] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
@@ -27,8 +30,8 @@ const CrearNutriente = () => {
     try {
       const _name = name.trim();
       const _brand = brand.trim();
-      await addNutriente({ name: _name, brand: _brand, type: 'Fertilizante' });
-      setSavedSnapshot({ name: _name, brand: _brand });
+      await addNutriente({ name: _name, brand: _brand, type: 'Fertilizante', foliar });
+      setSavedSnapshot({ name: _name, brand: _brand, foliar });
     } catch {
       setSnack('Error al guardar');
     }
@@ -37,24 +40,29 @@ const CrearNutriente = () => {
 
   if (savedSnapshot) {
     return (
-      <AnimatedSuccess color={COLOR} title="¡Nutriente creado!">
-        <Typography variant="body1" sx={{ fontWeight: 600, mb: 0.5 }}>{savedSnapshot.name}</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>{savedSnapshot.brand}</Typography>
-        <Button fullWidth variant="contained" size="large"
-          onClick={() => { setName(''); setBrand(''); setSavedSnapshot(null); }}
-          sx={{ maxWidth: 320, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { opacity: 0.9 } }}>
-          Crear otro
-        </Button>
-        <Button onClick={() => navigate('/nutrientes')} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Nutrientes</Button>
-      </AnimatedSuccess>
+      <WizardShell bare onClose={() => navigate(-1)}>
+        <AnimatedSuccess color={COLOR} title="¡Nutriente creado!">
+          <Typography variant="body1" sx={{ fontWeight: 600, mb: 0.5 }}>{savedSnapshot.name}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+            {savedSnapshot.brand}{savedSnapshot.foliar ? ' · Foliar' : ''}
+          </Typography>
+          <Button fullWidth variant="contained" size="large"
+            onClick={() => { setName(''); setBrand(''); setFoliar(false); setSavedSnapshot(null); }}
+            sx={{ maxWidth: 320, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { opacity: 0.9 } }}>
+            Crear otro
+          </Button>
+          <Button onClick={() => navigate(paths.nutrients)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Nutrientes</Button>
+        </AnimatedSuccess>
+      </WizardShell>
     );
   }
 
   return (
     <>
-      <WizardShell
+      <WizardShell busy={submitting}
         title="Crear Nutriente"
         onClose={() => navigate(-1)}
+        onEnter={canSubmit ? handleSubmit : undefined}
         footer={<WizardFooter label="Guardar Nutriente" disabled={!canSubmit} onClick={handleSubmit} loading={submitting} color={COLOR} />}
       >
         <AnimatedGroup>
@@ -74,6 +82,38 @@ const CrearNutriente = () => {
               onChange={(e) => setBrand(e.target.value)}
               placeholder="Ej: BioBizz, Advanced Nutrients..."
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }} />
+
+            <FormControlLabel
+              control={(
+                <Checkbox
+                  checked={foliar}
+                  onChange={(e) => setFoliar(e.target.checked)}
+                  inputProps={{ 'aria-label': 'Foliar' }}
+                  sx={{ '&.Mui-checked': { color: '#7CB342' } }}
+                />
+              )}
+              label={(
+                <Box>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>Foliar</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Se aplica por aspersión, no va en la solución.
+                  </Typography>
+                </Box>
+              )}
+              sx={{
+                mt: 2,
+                mx: 0,
+                width: '100%',
+                alignItems: 'center',
+                border: '1px solid',
+                borderColor: foliar ? '#7CB342' : 'divider',
+                bgcolor: foliar ? 'rgba(124, 179, 66, 0.08)' : 'transparent',
+                borderRadius: 2,
+                px: 1.5,
+                py: 0.75,
+                transition: 'border-color 0.15s, background-color 0.15s',
+              }}
+            />
           </AnimatedItem>
         </AnimatedGroup>
       </WizardShell>

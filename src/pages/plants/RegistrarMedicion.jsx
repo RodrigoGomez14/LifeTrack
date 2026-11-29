@@ -8,9 +8,9 @@ import { useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddIcon from '@mui/icons-material/Add';
-import { useStore } from '../../store';
-import { addPlantActivity } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addPlantActivities } from '../../services/plants';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat, ReviewInfoList, ReviewInfoRow } from '../../design-system';
 import { checkSearch, getDate } from '../../utils';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
 
 const getFertilizantes = (aditives) => {
   if (!aditives?.fertilizantes) return [];
@@ -33,7 +34,7 @@ const RegistrarMedicion = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('plants');
 
   const plantId = checkSearch(location.search);
   const dateParam = new URLSearchParams(location.search).get('date') || '';
@@ -120,9 +121,7 @@ const RegistrarMedicion = () => {
         aditives: selectedAditives.map((a) => ({ name: a.name, dosis: a.dosis })),
         notes: notes.trim() || '',
       };
-      for (const id of selectedPlantIds) {
-        await addPlantActivity(id, 'irrigations', data);
-      }
+      await addPlantActivities(Array.from(selectedPlantIds), 'irrigations', data);
       setSavedSnapshot({ ph, ec, ppm, quantity, aditives: selectedAditives, notes, plantCount: selectedPlantIds.size });
     } catch (err) {
 
@@ -174,7 +173,12 @@ const RegistrarMedicion = () => {
   const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step < STEPS_TOTAL - 1) {
+        if (step === 0 && !hasPlants) return;
+        goNext();
+      } else if (hasPlants) handleSubmit();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -277,6 +281,7 @@ const RegistrarMedicion = () => {
               <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }}>
                 {fertilizantes.filter((a) => !selectedAditives.find((s) => s.id === a.id)).map((a) => (
                   <Chip key={a.id} icon={<AddIcon sx={{ fontSize: 14 }} />} label={a.name} onClick={() => handleAddAditive(a.id)} variant="outlined" size="small"
+                    data-wizard-list-item=""
                     sx={{ fontWeight: 500, '&:hover': { borderColor: '#00BCD4' } }} />
                 ))}
               </Box>
@@ -301,26 +306,42 @@ const RegistrarMedicion = () => {
 
         {/* Step 4: Review */}
         {step === 4 && (
-          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Revisar</Typography></AnimatedItem>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <AnimatedItem><ReviewHeader /></AnimatedItem>
 
             {selectedPlants.length > 0 && (
-              <AnimatedItem><Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                {selectedPlants.map((p) => (
-                  <Chip key={p.id} label={p.name} size="small"
-                    sx={{ bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main', fontWeight: 600 }} />
-                ))}
-              </Box></AnimatedItem>
+              <AnimatedItem>
+                <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                    {selectedPlants.map((p) => (
+                      <Chip key={p.id} label={p.name} size="small"
+                        sx={{ bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main', fontWeight: 600 }} />
+                    ))}
+                  </Box>
+                </ReviewSection>
+              </AnimatedItem>
             )}
 
-            <AnimatedItem><ReviewCard color="#00BCD4">
-              {ph && <ReviewRow label="pH" value={ph} />}
-              {ec && <ReviewRow label="EC" value={`${ec} mS/cm`} />}
-              {ppm && <ReviewRow label="PPM" value={ppm} />}
-              {quantity && <ReviewRow label="Agua" value={`${quantity} ml`} />}
-              {selectedAditives.length > 0 && <ReviewRow label="Aditivos" value={selectedAditives.length} />}
-              <ReviewRow label="Plantas" value={selectedPlantIds.size} />
-            </ReviewCard></AnimatedItem>
+            <AnimatedItem>
+              <ReviewSection label="MEDICIÓN">
+                <ReviewStatGrid>
+                  {ph && <ReviewStat label="pH" value={ph} color="#4CAF50" />}
+                  {ec && <ReviewStat label="EC" value={ec} color="#2196F3" />}
+                  {ppm && <ReviewStat label="PPM" value={ppm} color="#FF9800" />}
+                  {quantity && <ReviewStat label="Agua" value={`${quantity} ml`} color="#00BCD4" />}
+                </ReviewStatGrid>
+              </ReviewSection>
+            </AnimatedItem>
+
+            {selectedAditives.length > 0 && (
+              <AnimatedItem>
+                <ReviewSection label="ADITIVOS">
+                  <ReviewInfoList>
+                    <ReviewInfoRow label="Aditivos" value={selectedAditives.length} />
+                  </ReviewInfoList>
+                </ReviewSection>
+              </AnimatedItem>
+            )}
           </AnimatedGroup>
         )}
       </Box>
@@ -350,7 +371,7 @@ const RegistrarMedicion = () => {
       </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
   );
 };
 

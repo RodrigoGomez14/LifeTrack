@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, Button, Snackbar, Alert,
 } from '@mui/material';
@@ -9,12 +9,13 @@ import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { archivePlant } from '../../services/plants';
-import { checkSearch } from '../../utils';
+import { paths } from '../../navigation/paths';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat, ReviewDateRow } from '../../design-system';
 
 const COLOR = '#c62828';
 const STEPS = 1;
@@ -30,10 +31,8 @@ const formatDate = (date) => {
 const ArchivarPlanta = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
-
-  const plantId = checkSearch(location.search);
+  const { plantId } = useParams();
+  const userData = useUserDataSlices('plants');
 
   const [fecha, setFecha] = useState(new Date());
   const [submitting, setSubmitting] = useState(false);
@@ -55,7 +54,7 @@ const ArchivarPlanta = () => {
       const dataToArchive = { ...plant, fechaArchivado: date };
       await archivePlant(plant.id, dataToArchive);
       setSavedSnapshot({ plantName: plant.name });
-      navigate('/plantas');
+      navigate(paths.plants);
     } catch {
       setSnack('Error al archivar');
       setSubmitting(false);
@@ -72,18 +71,24 @@ const ArchivarPlanta = () => {
         <Typography variant="body2" color="text.disabled">
           Podés encontrarla en tu archivo histórico
         </Typography>
-        <Button onClick={() => navigate('/plantas')} sx={{ mt: 3, textTransform: 'none', color: 'text.secondary' }}>
+        <Button onClick={() => navigate(paths.plants)} sx={{ mt: 3, textTransform: 'none', color: 'text.secondary' }}>
           Volver a Plantas
         </Button>
       </AnimatedSuccess>
     );
   };
 
-  if (savedSnapshot) return renderSuccess();
+  if (savedSnapshot) {
+    return (
+      <WizardShell bare onClose={() => navigate(paths.plants)}>
+        {renderSuccess()}
+      </WizardShell>
+    );
+  }
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onClose={() => navigate(-1)} onEnter={plant ? handleSubmit : undefined}>
       <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
         <Box sx={{ width: 36 }} />
         <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'center' }}>Archivar Planta</Typography>
@@ -93,14 +98,23 @@ const ArchivarPlanta = () => {
       <WizardProgressDots total={STEPS} current={0} color={COLOR} />
 
       <Box sx={{ flex: 1, overflow: 'auto', px: 3, pb: 3 }}>
-        <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 2 }}>
-          <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography></AnimatedItem>
+        <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 2 }}>
+          <AnimatedItem><ReviewHeader title="Confirmar" subtitle="La planta pasará al archivo histórico" /></AnimatedItem>
 
-          <AnimatedItem><ReviewCard color={COLOR}>
-            <ReviewRow label="Planta" value={plant?.name} />
-            <ReviewRow label="Etapa actual" color={COLOR}>{plant?.etapa || '—'}</ReviewRow>
-            <ReviewRow label="Fecha">
-              <Box sx={{ maxWidth: 160 }}>
+          <AnimatedItem>
+            <ReviewSection label="PLANTA">
+              <ReviewStat
+                label="Planta"
+                value={plant?.name || '—'}
+                sub={plant?.etapa || undefined}
+                color={COLOR}
+              />
+            </ReviewSection>
+          </AnimatedItem>
+
+          <AnimatedItem>
+            <ReviewSection label="FECHA">
+              <ReviewDateRow>
                 <DatePicker
                   value={fecha}
                   onChange={(d) => d && setFecha(d)}
@@ -111,15 +125,15 @@ const ArchivarPlanta = () => {
                     },
                   }}
                 />
-              </Box>
-            </ReviewRow>
-          </ReviewCard></AnimatedItem>
+              </ReviewDateRow>
+            </ReviewSection>
+          </AnimatedItem>
 
           <AnimatedItem>
-            <Box sx={{ p: 2.5, borderRadius: 2, border: `1px solid ${alpha(COLOR, 0.2)}`, bgcolor: alpha(COLOR, 0.06), textAlign: 'center' }}>
-              <ArchiveOutlinedIcon sx={{ fontSize: 36, color: COLOR, mb: 1 }} />
+            <Box sx={{ p: 2, borderRadius: 2, border: `1px solid ${alpha(COLOR, 0.2)}`, bgcolor: alpha(COLOR, 0.06), textAlign: 'center' }}>
+              <ArchiveOutlinedIcon sx={{ fontSize: 32, color: COLOR, mb: 0.5 }} />
               <Typography variant="body2" color="text.secondary">
-                La planta pasará a tu archivo histórico. No se borrará ningún dato.
+                No se borrará ningún dato.
               </Typography>
             </Box>
           </AnimatedItem>
@@ -131,7 +145,7 @@ const ArchivarPlanta = () => {
       <Snackbar open={!!snack} autoHideDuration={3000} onClose={() => setSnack('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" variant="filled" onClose={() => setSnack('')} sx={{ borderRadius: 2 }}>{snack}</Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

@@ -34,7 +34,13 @@ src/
     habits/         # Componentes del módulo hábitos
     home/           # Componentes del dashboard Home
     icons/          # Iconos reutilizables
-    layout/         # Componentes de estructura (navbar, sidebar, etc.)
+    layout/         # Componentes de estructura (appbar, drawer, bottom nav, layout)
+  navigation/       # Manifiesto de rutas + módulos (fuente única de navegación)
+    modules.js      # Módulos, secciones del drawer y tabs mobile
+    routes.js       # Rutas: path, module, parent, title, wizard, element
+    paths.js        # resolvePath() y futuros path builders
+    AppRoutes.jsx   # Páginas + wizards apilados sobre la pantalla anterior
+    useCurrentRoute.js
     plants/         # Componentes del módulo plantas
   design-system/    # Componentes UI reutilizables (SectionCard, DashedAddCard)
   hooks/            # Custom hooks (useAuth, etc.)
@@ -108,11 +114,22 @@ Componentes UI reutilizables en `src/design-system/`:
 - `QuantityCard` — card con control de cantidad (+/−)
 - `ActionButton` / `ActionBar` — botones de acción con icono
 - `PageContainer` — contenedor estándar de página (600px; `wide` = 1000px)
-- `KpiTile` — tile de KPI para dashboards desktop (`hero` para el valor principal)
+- `KpiTile` — tile de KPI para dashboards desktop (`hero` para el valor principal;
+  sin `sub` centra el contenido verticalmente; `children` para contenido propio)
+- `CardHeader` — encabezado de card de dashboard (caption + título + acción)
+- `InfoRow` — fila etiqueta / valor / detalle para fichas de datos
 - `InsightRow` — fila icono / label / detalle / valor para cards de insights
 - `ChartCard` — card con caption y título para envolver gráficos
-- `DistributionChart` — donut + leyenda para distribuir un total entre ítems
+- `DistributionChart` — donut o barras horizontales (`variant="bars"`, ordenadas de mayor a menor) con leyenda opcional para distribuir un total entre ítems
+- `SectionLabel` — etiqueta uppercase de sección mobile (11 px, tracking 1.3)
+- `EmptyState` — vacío único: icono, título, descripción y acción (`compact` para cards)
+- `PressableRow` — fila de lista mobile de 56 px con leading/trailing y chevron
+- `StatTile` — stat/KPI mobile (label 11 px + valor 22–30 px; `hero` para el dato principal)
+- `ActionTile` — botón grande de acción mobile: color plano, icono de 32 px y contenido centrado (label + sublabel). El contraste sale de `getContrastText`
 - `WizardShell` — shell de los flujos full-screen (header + contenido + footer)
+- Revisión de wizards — `ReviewHeader`, `ReviewSection`, `ReviewStatGrid`, `ReviewStat`,
+  `ReviewInfoList`, `ReviewInfoRow`, `ReviewDateRow` (`Review.jsx`). Esquema único:
+  contexto (plantas/fondo/tarjeta) → fecha → datos en tiles centrados → nota/impacto.
 
 ---
 
@@ -137,12 +154,18 @@ Componentes UI reutilizables en `src/design-system/`:
 | Flujo full-screen | Propio (`WizardShell`) | Igual en ambos | Actual |
 
 - **Desktop = misma información, más aire.** No se duplica una página para desktop.
-- **Excepciones actuales:** Gastos/Ingresos usa `FinancesDesktop` (KPI strip + lista + análisis), Tarjetas usa `CreditCardsDesktop` (dashboard del período + filtro por tarjeta + resúmenes en las tarjetas) y el detalle (`/tarjeta`) usa `CreditCardDetailDesktop`, Exchange usa `ExchangesDesktop`, Ahorros usa `SavingsDesktop`, el detalle de un fondo (`/HistorialFondo/:id`) usa `FundHistoryDesktop`, Plantas usa `JardinDesktop` y Ambientes usa `AmbientesDesktop`. El detalle de planta (`/Planta`) y Hábitos por ahora solo usan `PageContainer wide` (pendiente de profundizar).
+- **Excepciones actuales:** Gastos/Ingresos usa `FinancesDesktop` (KPI strip + lista + análisis), Tarjetas usa `CreditCardsDesktop` (dashboard del período + filtro por tarjeta + resúmenes en las tarjetas) y el detalle (`/finanzas/tarjetas/:cardId`) usa `CreditCardDetailDesktop`, Exchange usa `ExchangesDesktop`, Ahorros usa `SavingsDesktop`, el detalle de un fondo (`/ahorros/:fundId`) usa `FundHistoryDesktop`, Configuración usa `ConfiguracionDesktop` (KPIs de estado + perfil/notificaciones + dispositivo/datos) y el detalle de planta (`/plantas/:plantId`) usa `PlantDesktop` (hero con etapa + KPIs + día seleccionado/evolución + acciones/ficha). El listado de plantas y Ambientes ya no tienen variante `*Desktop`: usan layout responsive. Hábitos por ahora solo usa `PageContainer wide` (pendiente de profundizar).
 - Una variante desktop real solo se permite si:
   1. aporta densidad (tabla/grid),
   2. vive en un componente explícito (`CronogramaDesktop`),
   3. se decide en el límite de la página, no dentro de cada card.
-- Los wizards full-screen hoy se mantienen iguales en ambos modos. **Pendiente:** versión nativa desktop como sheet/modal centrado.
+- Los wizards usan `WizardShell`: **mobile full-screen** y **desktop como sheet centrado**. Los numpads usan `useNumericKeypad` (teclado físico + botones).
+- En desktop el sheet apoya sobre un backdrop con blur y **detrás queda montada la
+  pantalla anterior** (Gastos, Home, Ahorros, etc.), no un layout vacío. Las rutas
+  de wizard se marcan con `wizard: true` en el manifiesto; `AppRoutes` las apila
+  como overlay y conserva la página de origen. Si se entra directo por URL, el
+  wizard se renderiza solo y se envuelve en `Layout` para no quedar sin chrome.
+  Las páginas wizard no renderizan `Layout` por su cuenta.
 
 ### Reglas
 - Prohibido `window.innerWidth` y medidas en `vw` para contenido de página. Se usa el ancho del contenedor (ver `useCarouselWidth`).
@@ -150,9 +173,194 @@ Componentes UI reutilizables en `src/design-system/`:
 - Toda medida compartida va a `layoutTokens.js`; no hay números mágicos.
 - Si una página necesita algo distinto en desktop, se crea un componente `*Desktop` y se elige en el page boundary.
 
+### Contrato mobile
+La auditoría completa vive en `MOBILE_AUDIT.md`. Las reglas ejecutables:
+
+- **Targets ≥ 44 × 44 px.** Los `IconButton size="small"`, `Button` e inputs
+  de MUI reciben `min-height: 44px` por CSS en mobile. Excepción: chips densos
+  (días, dosis) pueden quedar en 36 px; nunca menos.
+- **Nada de texto funcional < 11 px.** Labels de sección 11 px, metadata 11.5–12 px,
+  cuerpo 14–16 px, títulos 18–24 px.
+- **Una columna por defecto.** Máximo 2 columnas para stats/tiles; 3 sólo para
+  acciones cortas (QuickActions). Si no entra, scroll horizontal o jerarquía.
+- **Gutter único de 16 px.** `PageContainer` lo aporta. Full-bleed sólo para
+  `MonthNav` / `WeekStrip`.
+- **Charts ≤ 260 px** en mobile (`MOBILE_CHART_HEIGHT`) y leyendas ≥ 11 px.
+- **Acción primaria visible sin scroll** (FAB, sticky bar, card destacada o botón
+  en el header de la sección).
+- **Filas nativas**: `PressableRow` (56 px) o `ButtonBase`, nunca `Box onClick`
+  sin rol/foco.
+- **Estados vacíos con acción**: `EmptyState` con título, explicación y CTA.
+- **Superficies**: radio 16–20 px, borde `divider`, sin sombras duras.
+- **Safe areas**: `WizardShell`, `AppBar`, `Drawer` y `BottomNav` ya las manejan;
+  cualquier overlay nuevo debe usar `SAFE_AREA_TOP` / `SAFE_AREA_BOTTOM`.
+- **iOS inputs**: en mobile los inputs de MUI se fuerzan a 16 px para evitar el
+  zoom automático.
+- **QA mínimo mobile**: 320, 390, 768 y 899 px; además de 1280 desktop.
+
 ### QA visual mínimo
 - 390px (mobile chico), 768px (tablet), 900px (cambio de modo), 1280px (desktop).
 - Estados: drawer abierto/cerrado, ítem activo, scroll largo, safe-area iOS.
+
+---
+
+## Navegación
+
+### Fuente única
+`src/navigation/` es la única fuente de verdad. **No se agregan rutas ni ítems de menú
+por fuera de ahí.**
+
+- `routes.js` — manifiesto de TODAS las rutas canónicas (`ROUTES`) + las viejas
+  (`LEGACY_ROUTES`). Cada entrada canónica declara:
+  - `module`: módulo al que pertenece.
+  - `parent`: id de la ruta padre → define el botón atrás y la jerarquía interna.
+  - `title`: título por defecto del AppBar.
+  - `element`: página.
+  - Las entradas legacy solo declaran `redirectTo` (+ `pathParam` / `moveToQuery` /
+    `fallback` cuando hay que mover un query param a path o renombrarlo).
+- `modules.js` — módulos (label, path de entrada, icono, color), secciones del Drawer
+  y tabs del BottomNav. Cada tab declara qué módulos agrupa.
+- `paths.js` — builders de todas las URLs (`paths.plant(id)`, `paths.card(id)`, …),
+  `withQuery()` y `resolvePath()`.
+- `useCurrentRoute.js` — resuelve la ruta actual con `matchRoutes()`. Devuelve
+  `{ route, params }`. Es la única forma de saber "dónde está parada" la UI.
+- `LegacyRedirect.jsx` — traduce las URLs viejas a las canónicas conservando query y
+  `state`.
+
+### Esquema de URLs
+```
+/                                   Home
+/finanzas/gastos | /ingresos        Finanzas
+/finanzas/tarjetas[/:cardId]        Tarjetas (nueva, pagar, editar, resumen)
+/finanzas/exchanges[/nuevo]         Exchange
+/ahorros[/:fundId][/agregar|…]      Ahorros
+/habitos[/:habitId|/nuevo]          Hábitos
+/plantas[/:plantId|/nueva]          Plantas
+/plantas/log | solucion | …         Acciones multi-planta (?plantId= preselecciona)
+/plantas/:plantId/etapa | peso | …  Acciones de una sola planta
+/plantas/ambientes | nutrientes     Submódulos de Plantas
+/ajustes[/perfil|/ayuda|…]          Configuración
+```
+
+### Reglas
+1. **El ítem activo se resuelve por módulo, nunca por prefijo de URL.**
+   Drawer: `item.id === route.module`. BottomNav: `tab.modules.includes(route.module)`.
+   Prohibido volver a comparar `pathname.startsWith(...)`.
+2. **El botón atrás sale del `parent` declarado**, no de `navigate(-1)` ni de URLs
+   hardcodeadas. `Layout` lo deriva y las páginas solo lo pisan con `onBack` cuando
+   el destino depende del origen (ej. `SubirResumenTC` y el mes seleccionado).
+3. **El título sale del manifiesto.** La página solo pasa `title` cuando depende de
+   datos (nombre de planta, fondo, tarjeta).
+4. **Toda ruta nueva declara `module`.** Si no pertenece a ninguno, la URL está mal
+   planteada. Toda ruta hija declara `parent`.
+5. **No se muestra breadcrumb en pantalla.** La cadena de `parent` es interna y
+   alimenta atrás y título.
+6. **No se usan URLs crudas en las páginas.** Todo `navigate()` / `to` usa `paths.*`.
+   Si cambia un path, se cambia en `paths.js` + el manifiesto.
+7. **Los ids de entidad van como path param** (`/plantas/:plantId`), no como query.
+   Los modifiers opcionales (fecha, tipo, mes) van como query.
+8. **AppBar mobile usa un solo icono de navegación**: atrás si la ruta tiene padre,
+   hamburguesa si es raíz de módulo. Para abrir el menú desde un detalle: atrás →
+   raíz → menú.
+9. **Las URLs viejas no se borran de golpe**: van a `LEGACY_ROUTES` y redirigen con
+   `replace` conservando query y state.
+10. **Contexto de vuelta**: las listas abren el detalle con
+    `navigate(paths.x(id), { state: { from: location.pathname + location.search } })`.
+    `Layout` prefiere `state.from` para el botón atrás y cae al `parent` del
+    manifiesto si no existe (deep link / pestaña nueva). Todo "atrás" interno
+    que navegue a una ruta (en vez de `navigate(-1)`) suma
+    `backNavigationState()` al state: así `AppRoutes` no re-anima la pantalla
+    destino y `ScrollToTop` restaura su posición.
+11. **Estado de lista en la URL**:
+    - Plantas: `?tab=active|harvested|archived&q=...`.
+    - Gastos/Ingresos/Tarjetas/Exchange: `?mes=&anio=` (se omiten si son el mes actual).
+    - Se escribe con `replace` para no ensuciar el historial. Un `REPLACE`
+      sobre el mismo pathname es una actualización de la pantalla: no re-anima
+      las entradas nuevas (el carrusel ya mostró el panel destino durante el
+      swipe).
+
+### Pendiente (Fase 3b)
+- **Hábitos**: tab / semana / día siguen en `useState`; falta llevarlos a la URL.
+- **Wizards**: los headers propios siguen usando `navigate(-1)` para cerrar. Se dejó
+  así a propósito para no tocar la feature de `Esc` (`onBack` → `onClose`); migrarlos
+  al `parent` requiere testear cada flujo.
+- **`RegistrarMedicion.jsx`**: sigue huérfano y usa `checkSearch`. Decidir si se
+  enlaza con el esquema nuevo o se borra.
+
+---
+
+## Numpads y flujos keyboard-first
+
+Todos los wizards con teclado numérico usan `useNumericKeypad` (`src/hooks/useNumericKeypad.js`). Es la base única:
+
+- Maneja los botones en pantalla (`handleKeyPress`).
+- Escucha el **teclado físico**: dígitos, `,` / `.` y Backspace.
+- `active` limita el listener al paso del numpad (ej. `step === 2`).
+- Ignora la escritura dentro de inputs/textarea, así no rompe `TextField`.
+- `allowDecimal` / `maxDecimals` configuran decimales (ej. pesos en gramos → `allowDecimal: false`).
+
+**Enter no lo maneja el numpad.** Lo centraliza `WizardShell` con `onEnter`:
+
+- **Enter** = acción principal del paso (avanzar o confirmar/guardar).
+- **Shift+Enter** = salto de línea en `TextField` multiline.
+- Ignora Enter si hay un picker/menú/dialog abierto.
+- Cada wizard pasa `onEnter` con la acción del paso actual (y `undefined` si no es válido). En la pantalla de éxito puede mapearse a "Cargar otro" (Nuevo movimiento y Log diario).
+
+```jsx
+<WizardShell bare onEnter={canAdvance ? (step === 0 ? goNext : handleSubmit) : undefined}>
+```
+
+**Regla:** ningún wizard implementa su propio `handleKeyPress` ni su listener de Enter. El objetivo es completar cualquier flujo desde desktop con Tab, Enter y los caracteres del teclado.
+
+**Tab entre módulos (desktop).** En las pantallas madre —la entrada de cada módulo del Drawer— `Tab` navega a la pantalla del módulo siguiente y `Shift+Tab` a la anterior, con wrap-around (`useDrawerTabNavigation`, montado en `Layout`). Solo aplica en desktop y solo en esas rutas: en detalles y wizards Tab sigue moviendo el foco. Ignora Ctrl/Cmd/Alt+Tab, campos de texto y overlays (picker/menú/dialog), y deja el foco en el ítem del Drawer destino. El orden sale de `DRAWER_MODULES` en `modules.js`.
+
+**Tab entre plantas (desktop).** En `/plantas/:plantId`, `Tab` avanza a la siguiente planta del mismo ambiente y `Shift+Tab` a la anterior, con wrap-around. Usa `goToSiblingPlant(direction, { wrap: true })`, la misma lista que el swipe/arrows (`getAmbientPlants` con `excludeHarvested`), y al navegar enfoca el título de la planta. No se activa en archivadas, plantas únicas, mobile, campos de texto ni overlays. La mecánica común de Tab vive en `useTabKeyNavigation` (`src/hooks`).
+
+**Flechas en el jardín.** En `/plantas` el foco arranca en la primera planta del primer ambiente, incluso si se llega con el atajo Tab (el jardín pisa el foco que el Layout deja en el ítem del Drawer). Al volver del detalle se preselecciona la planta de origen vía `location.state.focusPlantId` (Esc/borrar y botón atrás). `←`/`→`/`↑`/`↓` mueven el foco en 2D entre las plantas visibles (la grilla puede envolver y cruzar ambientes) y `Enter` abre la planta enfocada. El desplazamiento usa `findClosestInDirection` (`utils/keyboard.js`); como el autofoco es programático, el tile marca el foco con un outline propio (`keyboardFocused`) además de `:focus-visible`.
+
+**Esc / borrar en `/plantas/:plantId`.** `Esc`, `Backspace` o `Delete` vuelven a la pantalla anterior con el mismo criterio que el botón atrás del AppBar: `state.from` (conserva la pestaña y la búsqueda del jardín) o `/plantas` como fallback. No se activa detrás de un wizard ni con overlays propios abiertos (photo viewer, selector de foto de perfil, menú de acciones, diálogos/SweetAlert) ni mientras se escribe en un campo.
+
+**Controles custom (Cards / Boxes / Chips).** Las Cards seleccionables no son botones nativos. Se convierten con `selectableProps` (`src/utils/keyboard.js`):
+
+```jsx
+<Card {...selectableProps({ role: 'radio', selected: isSel, onActivate: () => setX(v), label: 'Visa' })}>
+```
+
+- `role`: `button` (default), `checkbox` o `radio`; agrega `aria-checked` / `aria-pressed` y `tabIndex`.
+- `onClick` + `onKeyDown` (Enter/Espacio) con `stopPropagation`, así el Enter del wizard no se dispara encima.
+- `WizardShell` también activa con Enter/Espacio cualquier `[role="button"]` custom que no tenga handler propio (ej. `Chip` de MUI) y **no** intercepta Enter cuando el foco está en un control nativo (`button`, `a`, `select`, checkbox/radio).
+- El foco visible de estos controles se define en `index.css` (`[data-wizard-selectable]:focus-visible`).
+
+**Foco en desktop.** `WizardShell` mantiene el foco dentro del sheet:
+
+- Al abrir, respeta el `autoFocus` del paso; si no hay, enfoca el primer `data-wizard-selectable` (o el propio sheet). Si el primero es un `role="checkbox"` (multi-select) y ya hay opciones seleccionadas, deja el foco en el sheet para que `Enter` avance; la lista se recorre con `Tab`.
+- `Tab` / `Shift+Tab` ciclan dentro del sheet.
+- Al cerrar, devuelve el foco al elemento que lo tenía antes.
+- Se libera cuando hay un picker/menú/dialog abierto encima.
+
+**Esc retrocede un paso.** `WizardShell` centraliza el listener con `onBack`/`onClose`:
+
+- `onBack` = paso anterior (se pasa sólo cuando hay paso anterior: `step > 0`, `step > 1` en los wizards que arrancan en 1, y `undefined` en la pantalla de éxito).
+- Sin `onBack`, Esc cierra el wizard con `onClose`.
+- En la pantalla de éxito (check) **no** se pasa `onBack`: Esc vuelve a la pantalla inicial previa al flujo vía `onClose` (ej. `navigate(-1)`). Los wizards que renderean el éxito con un early return lo envuelven en un `WizardShell bare onClose={...}` para heredar este manejo.
+- Se ignora si hay un picker, menú o dialog abierto encima (MUI maneja ese Esc).
+
+```jsx
+<WizardShell bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={...}>
+```
+
+**Regla:** ningún wizard agrega su propio listener de Escape.
+
+**Loader de guardado (`busy`).** Todos los wizards pasan `busy={submitting}` (o `saving` / `uploading`). Mientras está activo, `WizardShell`:
+
+- Superpone `LoadingOverlay` en un portal a `document.body` (por encima del backdrop de desktop y de pickers/menús), bloqueando toques en toda la pantalla.
+- Marca el marco con `inert` y `aria-busy`, así el foco no entra al contenido de fondo.
+- Ignora `Enter` (no reenvía el submit) y `Esc` (no cierra ni retrocede).
+- El mensaje se personaliza con `busyMessage` (default `"Guardando..."`; `NewPhoto` muestra el progreso de fotos).
+
+```jsx
+<WizardShell bare busy={submitting} busyMessage="Guardando..." ...>
+```
 
 ---
 
@@ -196,19 +404,24 @@ Es el corazón de la app. Debe permitir:
 
 **Estado real (~85%):** lo que hay es CRUD de plantas, riegos, podas, transplantes,
 insecticidas, fotos, logs, aditivos, peso húmedo/seco, calendario y timeline.
-**Ya implementado:** captura de pH/EC/PPM (wizards dedicados: /RegistrarMedicion,
-/LogPlanta, /RegularPh). Ciclo de vida completo: Germinacion → Vegetativo →
-Floracion → Secado → Curado (archivable).
+**Ya implementado:** captura de pH/EC/PPM (wizard `/plantas/log`). Ciclo de vida
+completo: Germinacion → Vegetativo → Floracion → Secado → Curado (archivable).
 
-**Cada acción tiene su wizard independiente:**
-- `/NuevoRiego` — 5 pasos (plantas → pH/EC/PPM → riego+aditivos → notas → revisar)
-- `/NuevoSuplemento` — 4 pasos (plantas → suplemento+dosis → notas → revisar)
-- `/NuevaPoda` — 4 pasos (plantas → tipo → notas → revisar)
-- `/NuevoInsecticida` — 5 pasos (plantas → tipo+método → insecticida+dosis → notas → revisar)
-- `/NuevoTransplante` — 4 pasos (plantas → maceta+volumen → notas → revisar)
-- `/CambiarEtapa` — 3 pasos (info → notas → confirmar)
-- `/LogPlanta` — 5 pasos (pH → EC → PPM → Temp → revisar)
-- `/RegularPh` — 2 pasos (plantas → pH numpad)
+**Cada acción tiene su wizard independiente** (todas cuelgan de `/plantas`):
+- `/plantas/log` — 5 pasos (pH → EC → PPM → Temp → revisar)
+- `/plantas/solucion` — solución nutritiva
+- `/plantas/suplemento` — suplemento + dosis
+- `/plantas/poda` — tipo → notas → revisar
+- `/plantas/insecticida` — tipo + método → producto + dosis → notas → revisar
+- `/plantas/transplante` — maceta + volumen → notas → revisar
+- `/plantas/foto` — fotos para comparación
+- `/plantas/:plantId/etapa` — cambio de etapa
+- `/plantas/:plantId/peso?tipo=humedo|seco`
+- `/plantas/:plantId/archivar`
+- `/plantas/:plantId/ambiente`
+
+Las acciones multi-planta aceptan `?plantId=` para preseleccionar la planta de
+origen sin impedir elegir otras. Las de una sola planta usan el path param.
 
 **Patrón de wizards:** full-screen (`position: fixed; inset: 0`) con
 `WizardProgressDots` + `WizardFooter`, color por tipo de acción.
@@ -220,8 +433,9 @@ Floracion → Secado → Curado (archivable).
 - `BubbleTooltip` — menú flotante de acciones rápidas
 - `LogEntry` — fila de log con tipo (pH/EC/PPM/riego/nota), valor, hora y color
 
-**Utilidad `checkSearch`:** extrae `?id=` o `?plant=` del query string.
-Usada por todos los wizards de Plants para recibir el ID de la planta.
+**Utilidad `checkSearch`:** legacy. Extrae `?id=` (o un id crudo) del query string.
+Quedó usada solo por `RegistrarMedicion.jsx`, que sigue huérfano. Las páginas
+ruteadas leen los ids con `useParams()`.
 
 **Cosechadas:** al pasar a `Secado`, `Curado` o `Enfrascado` la planta se saca
 del ambiente (`ambienteId: null`), sigue en `plants/active` para poder cargar
@@ -230,12 +444,16 @@ pesos/fotos y deja de contar en `/plantas` (Activas) y en el aforo del ambiente.
 a `plants/history`. Al cargar la app, `normalizeHarvestedAmbientes()` limpia
 automáticamente los `ambienteId` viejos de plantas que ya están en cosecha.
 
-**RDWC:** `plants/ambientes/{id}` puede tener `rdwc: true` y `systemVolume` (L).
-El switch RDWC solo se puede activar o desactivar con el ambiente vacío. En
-`/LogPlanta`, `/NuevaSolucion` y `/RegistrarMedicion` las plantas de un mismo
+**RDWC:** `plants/ambientes/{id}` puede tener `rdwc: true` y `centralVolume` (L
+del balde central). El switch RDWC solo se puede cambiar con el ambiente vacío.
+El volumen del balde central se carga desde el menú de la tarjeta ("Vol. RDWC")
+y tiene **doble bloqueo**: ambiente vacío + switch RDWC activo. En
+`/plantas/log`, `/plantas/solucion` y `RegistrarMedicion` las plantas de un mismo
 ambiente RDWC se seleccionan en bloque (todo o nada). Las cosechadas nunca entran
-al bloque. El volumen de solución sale de `systemVolume`; si falta, de la suma
-de los `potVolume` de las plantas en cultivo.
+al bloque. El volumen de solución se calcula según la maceta: con macetas de 10 L
+las plantas comparten un único recipiente (10 L); con macetas de 3 L es un
+sistema 4+1 (`3 L × 4 satélites + centralVolume`). Si falta el balde central, el
+wizard de solución frena y pide cargarlo.
 
 ---
 
@@ -243,54 +461,45 @@ de los `potVolume` de las plantas en cultivo.
 
 ### Problemas activos
 
-1. **3 librerías de fechas conviven.** `moment` (requerido por react-big-calendar),
-   `date-fns` (3 archivos), `dayjs` (2 archivos). Todas en `package.json` y uso activo.
+1. **Reglas de Firebase no commiteadas.** No hay `database.rules.json` ni
+   `storage.rules` en el repo. **Decisión del usuario: las reglas se administran
+   desde la consola de Firebase, no se versionan.**
 
-2. **NewHabit.jsx sigue siendo componente monstruo** (~1.425 líneas). Es el único
-   componente que queda sin romper. El resto (Finances, Home, Habits, Plant, Config,
-   CreditCards) ya están modularizados.
+2. **Wizards migrados a `WizardShell`.** Todos los wizards ya usan el shell
+   (mobile full-screen / desktop sheet centrado), en modo `bare` para no tocar su
+   estructura interna. Los numpads usan `useNumericKeypad` (teclado físico +
+   botones, Enter avanza/confirma).
+   Pendiente menor de pulido:
+   - `AnimatedSuccess` (pantalla de éxito) sigue siendo full-screen; evaluar si en
+     desktop conviene un card centrado.
+   - Los estados de error "no encontrado" de `CrearDosis`, `NuevaSolucion` y
+     `ProcesarDevolucion` siguen full-screen (son pantallas raras, no el wizard).
 
-3. **Reglas de Firebase no commiteadas.** No hay `database.rules.json` ni
-   `storage.rules` en el repo. Verificar en consola Firebase que no estén abiertas.
+3. **`RegistrarMedicion.jsx` quedó sin ruta ni import.** El wizard sigue en
+   `src/pages/plants/` pero `App.js` ya no lo referencia. Decidir si se vuelve a
+   enlazar o se borra.
 
-4. **Capa de Storage pendiente.** 6 archivos importan `auth, storage` directamente
-   desde `firebase.js`: `ConfigProfileTab.jsx`, `ConfigBackupTab.jsx`,
-   `CreditCardStatementUpload.jsx`, `TarjetasUploadWizard.jsx`, `NewPhoto.jsx`,
-   `Login.jsx`. Crear `services/storage.js` para unificar.
-
-5. **Código muerto en Aditivos.jsx** (~10 imports sin uso: Divider, ListItemText,
-   CardHeader, IconButton, Tooltip, Badge, ArrowBackIcon, FilterListIcon,
-   SearchIcon, secondaryColor). Limpiar cuando se rompa ese archivo.
-
-6. **Desfase de fechas de tarjetas (±1-2 días) — DIFERIDO.** El usuario reportó que
-   el cierre/vencimiento guardado a veces no coincidía con el resumen del PDF. Al
-   simular el seteo actual (2026-10-09) las fechas se guardaron correctamente → no es
-   reproducible hoy. Sospechas al investigar:
-   - Conviven **dos formatos** en `card.dates[mes]`: timestamp ISO (sembrado por el
-     alta vieja `NewCreditCard.jsx` con `calculateDate(...).toISOString()`) y
-     `YYYY-MM-DD` (wizard actual `MonthCalendar`/`TarjetasDatesWizard`).
-   - Parsing disperso: `parseFlexibleDate` parte por `-` (frágil con ISO),
-     `Home.jsx:103-108` usa `Number(configured.closingDate.split('-')[2])` → **`NaN`**
-     con ISO, y el `hasTransactionsInMonth` de `CreditCardDetail.jsx` asume `D/M/YYYY`.
-   - El histórico `new Date("YYYY-MM-DD")` (parseado como UTC) retrocede 1 día en
-     UTC-3 al comparar límites de período.
-   - `defaultDueDateString` siempre pone el vencimiento en el mes siguiente, pero
-     `CreditCards.jsx`/`Home.jsx` usan la heurística `dueDay <= closingDay` (puede
-     discrepar por un mes).
-   Pendiente cuando se retome: normalizar toda escritura a `YYYY-MM-DD`, centralizar
-   parseo/formato en un helper único y limpiar valores ISO legacy (`new Date(v)` +
-   componentes locales). **Decisión del usuario: por ahora queda de lado.**
-
-7. **Wizards full-screen pendientes de shell.** `CrearNutriente` y `CrearInsecticida`
-   ya usan `WizardShell`. El resto sigue con su `Box` fijo propio. Próximo paso:
-   migrarlos de a poco y, cuando se decida, implementar la variante nativa desktop
-   (sheet/modal centrado) dentro del mismo shell.
+4. **Nutrientes — Fase 2.** Ver la entrada del 2026-10-14: falta `temp` en los
+   objetivos, objetivos por etapa para "Lavado de raíces", el simulador por semana
+   y limpiar referencias huérfanas en `plants/plan` al borrar un nutriente.
 
 ### Problemas resueltos (referencia histórica)
 
+- ~~3 librerías de fechas~~ → **solo `date-fns`**. `moment` y `dayjs` desinstalados;
+  los dos `DatePicker` que usaban `AdapterDayjs` pasaron a `AdapterDateFns`.
+- ~~NewHabit.jsx componente monstruo~~ → 621 líneas.
+- ~~Capa de Storage pendiente~~ → `services/storage.js` existe y nadie importa
+  `storage` desde `firebase.js` fuera de ese servicio.
+- ~~Código muerto en Aditivos.jsx~~ → archivo eliminado.
+- ~~Desfase de fechas de tarjetas (±1-2 días)~~ → ver entrada del 2026-10-22.
+- ~~Dependencias muertas~~ → 8 paquetes desinstalados (`moment`, `dayjs`,
+  `react-big-calendar`, `react-dropzone`, `react-firebase-hooks`,
+  `react-vertical-timeline-component`, `@mui/lab`, `sweetalert2-react-content`).
+- ~~Warnings de `npm run build`~~ → build compila sin warnings.
+
 - ~~Lógica de Firebase regada en componentes~~ → Capa `services/` completa.
-- ~~Componentes monstruo~~ → 6 de 7 rotos (Finances 293, Home 283, Habits 614,
-  Plant ~500, Config 266, CreditCards 300). Solo falta NewHabit.
+- ~~Componentes monstruo~~ → 7 de 7 rotos (Finances 293, Home 283, Habits 614,
+  Plant ~500, Config 266, CreditCards 300, NewHabit 621).
 - ~~Dependencias no usadas~~ → 16 desinstaladas (redux, chart.js, recharts, etc.).
 - ~~Archivos de respaldo~~ → ~20k líneas de zombies eliminadas.
 - ~~Bugs #1-9 de la auditoría inicial~~ → Todos resueltos.
@@ -552,7 +761,7 @@ npm test           # Correr tests
   - `src/services/finances.js` — gastos, ingresos, tarjetas (12 funciones).
   - `src/services/savings.js` — incluye `updateSavingsWithHistory` (el unificador del patrón duplicado en 6 archivos) y `transferToFund` (combo aprobado: actualiza balance del fondo + history del fondo + balance ARS + history ARS, todo atómico).
   - `src/services/habits.js` — CRUD + `toggleHabitCompletion` (acepta el estado destino, no el actual).
-  - `src/services/plants.js` — incluye `addPlantActivity(plantId, activityType, data)` (unifica 6 actividades), `updatePlant` con flag `isArchived`, `archivePlant` (simplificado: el chequeo de "history existe" del código original era innecesario), `setPlantPotVolume` (transaction).
+  - `src/services/plants.js` — incluye `addPlantActivity(plantId, activityType, data)` (unifica 6 actividades), `updatePlant` con flag `isArchived`, `archivePlant` (simplificado: el chequeo de "history existe" del código original era innecesario), `setPlantPotVolume` (transaction). `addPlantActivity` inyecta `time: "HH:mm"` si el wizard no manda una hora, así toda actividad queda ubicada dentro del día.
   - `src/services/config.js` — perfil RTDB, tema, backups, `deleteAllUserData` (nombre explícito).
 - Migrados 4 archivos de prueba para validar el patrón:
   - **`App.js`**: `database.ref(user.uid).on(...)` + cleanup manual → `subscribeToUserData((data) => ...)`. Borrado el import de `database` (ya no se usa en App.js). Listener root ahora envuelve también el `.off()` en la función de cleanup.
@@ -2185,7 +2394,11 @@ Las Cards de revisión NO necesitan `flex: 1` — solo `gap` para espaciado entr
 
 ---
 
-### Patrón 7: Campo de fecha en step de revisión (DatePicker inline en card ghost)
+### Patrón 7: Campo de fecha en step de revisión (DatePicker dentro de `ReviewDateRow`)
+
+> **Actualizado:** las pantallas de revisión ya no usan `ReviewCard` / `ReviewRow`.
+> Usar `ReviewHeader`, `ReviewSection`, `ReviewStatGrid`/`ReviewStat` y `ReviewDateRow`
+> de `src/design-system/Review.jsx`.
 
 **Archivos de referencia:** `src/pages/plants/NuevaPoda.jsx` (step revisión), `src/pages/plants/NuevoTransplante.jsx`, `src/pages/plants/NuevoInsecticida.jsx`
 
@@ -2499,7 +2712,7 @@ El **catálogo** `plants/aditives/fertilizantes/{id}` queda solo con `name` + `b
 **Nuevo layout** (una sola card, `maxWidth: 560`, centrada):
 - Título "Revisar" (sin subtítulo).
 - **SE APLICA A** primero: chips de plantas con fondo `alpha(wizardColor, 0.14)` (antes eran sólidos), arriba de la receta.
-- Encabezado teñido con el color de la etapa: **PREPARAR → X L de agua** (en RDWC: "Volumen total del sistema · N plantas").
+- Encabezado teñido con el color de la etapa: **PREPARAR → X L de agua** (en RDWC: "Recipiente compartido de 10 L" o "12 L en satélites + N L de balde central", según la maceta).
 - **AGREGAR EN ORDEN**: lista numerada 1..N de nutrientes con dosis > 0. Cada fila: número, nombre, `X ml/L` como subtexto (sin la marca) y el total a verter en grande (`h6`, peso 800). Cuando hay más de una planta y **no** es RDWC, debajo del total va sólo el resultado de `ml × plantas` en ml (`caption`, gris). En RDWC se omite porque el volumen ya es el total del sistema.
 - **Checklist de preparación**: cada fila es clickeable (`role="checkbox"`, también con Enter/Espacio). Al marcarla, el número se convierte en ✓, el nombre se tacha y se atenúa, y la fila pasa a un **fondo claramente más oscuro** (`alpha(common.black, 0.42)`), opuesto al hover que la aclara; el hover sobre una fila marcada oscurece aún más (0.52). Sin label de sección ni contador: la lista arranca directo debajo del encabezado de agua. Estado sólo de sesión (`addedNutrients`), se resetea en "Cargar otra"; no se persiste.
 - Nota opcional en su propia fila, después de la receta.
@@ -2532,9 +2745,1134 @@ El **catálogo** `plants/aditives/fertilizantes/{id}` queda solo con `name` + `b
 - **Sin submenú de Gasto/Ingreso**: el "+" va directo a Gasto, que es el caso más frecuente. El wizard ya permite cambiar a Ingreso en el toggle del paso 1, así que un sheet intermedio solo agregaba un tap. (Se eliminó `QuickAddSheet.jsx`.)
 - **No se tocó el AppBar**: la decisión previa de "chrome puro de navegación" se mantiene; en mobile el borde inferior es la zona natural para acciones con el pulgar.
 - **No se tocó `QuickActions.jsx` de Home**: sigue funcionando como acceso contextual; el nuevo control es global.
-- **Sin safe-area forzada**: `public/index.html` no usa `viewport-fit=cover`, así que `env(safe-area-inset-bottom)` resuelve 0 y no hace falta compensar el AppBar superior.
+- **Safe-area (actualizado 2026-10-22)**: `public/index.html` ahora usa `viewport-fit=cover` y la barra reserva `max(env(safe-area-inset-bottom), 24px)` para el home indicator de iOS. Ver la entrada del 2026-10-22.
 
 **Archivos:** `components/layout/BottomNav.jsx` (nuevo), `components/layout/navUtils.js` (nuevo), `components/layout/Layout.jsx`, `components/layout/MiniDrawerRail.jsx`, `components/layout/Drawer.jsx`.
+
+---
+
+### 2026-10-22 — Bottom nav: tab Tarjetas + áreas seguras iOS
+
+- **4to tab mobile = Tarjetas** (`/tarjetas`, activo también en `/tarjeta`). Hábitos sale de la barra pero sigue en el Drawer. `MOBILE_TABS[1]` (Finanzas) ya no matchea `/tarjetas` para que no queden dos tabs activas.
+- **Altura**: `BOTTOM_NAV_HEIGHT` 62 → **68px**.
+- **iOS instalado**: se agregó `viewport-fit=cover` al meta viewport (sin eso `env(safe-area-inset-*)` devuelve 0 en la PWA). Nuevos tokens `SAFE_AREA_TOP` / `SAFE_AREA_BOTTOM` (= `max(env(safe-area-inset-bottom), 24px)`) y `APPBAR_SPACE`.
+- El fondo de la barra llega al borde de la pantalla; los tabs quedan sobre el home indicator.
+- `AppBar` (`pt`), `Drawer` (`pt`), `Layout` (`pt` = `APPBAR_SPACE`) y `WizardShell` / `PlantPhotoCompare` (`pt`/`pb`) compensan notch y barra de multitarea.
+
+**Archivos:** `public/index.html`, `design-system/layoutTokens.js`, `components/layout/{BottomNav,AppBar,Drawer,Layout,navigation}.jsx`, `components/shared/WizardShell.jsx`, `components/plants/PlantPhotoCompare.jsx`.
+
+---
+
+### 2026-10-22 — Limpieza: dependencias, fechas y warnings de build
+
+**Dependencias (8 desinstaladas):** `moment`, `dayjs`, `react-big-calendar`, `react-dropzone`, `react-firebase-hooks`, `react-vertical-timeline-component`, `@mui/lab`, `sweetalert2-react-content`. Verificado por grep: 0 imports.
+
+**Fechas — una sola librería y un solo parser:**
+- `moment` y `dayjs` fuera: `CreditCardDatesDialog` y `TarjetasUploadWizard` pasaron de `AdapterDayjs` a `AdapterDateFns` (el resto de la app ya lo usaba).
+- `parseDate` y `toISODate` viven en `src/utils.js`. `toISODate` es el formato canónico de escritura (`YYYY-MM-DD`).
+- Se eliminaron **4 parsers duplicados**: el de `creditCardsHelpers`, los dos `parseFechaFlexible` de `FinancesTransactionsList`/`CardTransactionsList` y el `parseDate` local de `Home`. Los parsers inline de `Finances.jsx` también se reemplazaron (el `new Date("YYYY-MM-DD")` retrocedía un día en UTC-3).
+
+**Fechas de tarjetas — fuente única (`getCardMonthDates`):**
+- Devuelve cierre/vencimiento como `Date`, ISO y etiquetas corta/larga. `Home`, `/tarjetas` y `CreditCardsDesktop` la consumen; se borraron los bloques duplicados y `getShortClosingDate`/`getShortDueDate`.
+- `getCardClosingDates` ahora deriva de la misma función → el período facturado y las etiquetas no pueden discrepar.
+- **Fix**: el día default se clampea al último día del mes (31 de febrero ya no cae en marzo).
+- **Fix**: cierre y vencimiento por defecto usan el mismo criterio en todos lados.
+- Escrituras normalizadas con `toISODate` (`CreditCardDetail.handleSaveDates`, `TarjetasUploadWizard`).
+
+**Warnings de build a cero:**
+- `Perfil`: los cálculos de stats salieron del componente (funciones puras con `userData` como parámetro) y `stats` pasó de estado+efecto a `useMemo`; se eliminó el `loading` (se usa `!userData`).
+- `Configuracion`: el efecto de auto-backup lee `createBackup` por ref (no depende de su identidad).
+- `Habits`: `forEach` dentro del `while` → `for...of` (regla `no-loop-func`).
+- `activePlants` memoizado en los 5 wizards de plantas.
+- Imports y código muerto: `RegistrarMedicion` en `App.js`, `LocalTaxiIcon` en `utils`, `fullDateLabel` en `FinancesTransactionsList`, `stage`/`weeksActive`/`dayEntries` en `Plant`, `date` en `IndicarPeso`, deps innecesarias en `PlantEvolutionChart`.
+
+**Verificación:** `npm run build` compila sin warnings y los 24 tests pasan.
+
+---
+
+### 2026-10-22 — Rediseño desktop de /Configuracion
+
+- Nueva variante explícita `components/config/ConfiguracionDesktop.jsx`, elegida en la página con `useIsDesktop()`. Mobile queda **sin cambios** (misma `SectionCard` + listado de cards).
+- **Desktop = dashboard de estado**:
+  - KPI strip: Notificaciones (hero), Dispositivo (Vinculado / Sin vincular), Auto-backup (Diario/Semanal/Mensual o Desactivado) y Último backup (Hoy/Ayer/fecha + hora).
+  - Grid `lg: 1.55fr / 1fr`: a la izquierda Perfil (avatar 104, nombre editable siempre con Enter/Guardar, cumpleaños) y Notificaciones como **filas** con chips de días y horario; a la derecha, columna sticky con Dispositivo (vincular/desincronizar), Datos (auto-backup + frecuencia + exportar) y Avanzado (pantalla de prueba).
+  - Empty state de notificaciones con `DashedAddCard`; el botón "Nueva" del header se oculta cuando no hay ninguna.
+- `components/config/configHelpers.js`: `DAYS_SHORT`, `MODULES`, `BACKUP_FREQUENCIES`, `slotLabel`, `frequencyLabel`, `birthdayToInput` / `inputToBirthday` y `formatLastBackup`. Mobile ahora usa los mismos helpers (se eliminó el `birthday.split('/')` inline y el ternario de slots).
+- `Configuracion.jsx` sigue siendo el dueño de la lógica: solo agrega `isDesktop`, `handleBirthdayChange` y un efecto que mantiene `nameValue` sincronizado con el nombre de Auth (antes, si el usuario cargaba después del montaje, el input quedaba vacío).
+- Verificado visualmente en 1100px (1 columna, KPIs 2×2) y 1440px (2 columnas) con datos mock, incluido el estado vacío.
+
+**Archivos:** `components/config/ConfiguracionDesktop.jsx` (nuevo), `components/config/configHelpers.js` (nuevo), `pages/basics/Configuracion.jsx`, `CLAUDE.md`.
+
+---
+
+### 2026-10-22 — Core de navegación (Fase 1)
+
+**Problema:** el ítem activo del Drawer/BottomNav se infería con prefijos de URL
+(`navUtils.js`). Cualquier pantalla cuya URL no empezara con el path del ítem dejaba
+el menú sin marcar (`/Planta`, `/HistorialFondo`, `/DetalleHabito`, `/editarTarjeta`,
+`/CrearNutriente`, etc.). Además, título y "atrás" se hardcodeaban en cada página.
+
+**Qué se hizo:**
+- Nuevo `src/navigation/` como fuente única: `modules.js` (módulos + secciones +
+  tabs), `routes.js` (manifiesto con `module`, `parent`, `title`, `element`,
+  `redirectTo`), `paths.js` (`resolvePath`) y `useCurrentRoute` (`matchRoutes`).
+- `App.js` genera las rutas mapeando el manifiesto; se eliminaron los 56 imports
+  de páginas y las definiciones duplicadas.
+- Drawer: `item.id === route.module`. BottomNav: `tab.modules.includes(route.module)`.
+  Eliminados `navigation.js`, `navUtils.js` y los parches `financePaths`/`matchPaths`.
+- `Layout` deriva título y atrás del manifiesto. `title`/`onBack` quedan como
+  overrides solo para casos dependientes de datos u origen.
+- `AppBar` mobile muestra atrás + hamburguesa juntos en pantallas de detalle.
+- `Ambientes` deja de ser "hija" de Plantas (es ítem hermano del Drawer): ya no
+  fuerza atrás a `/plantas`.
+- `ScrollToTop` en el router autenticado.
+- Rutas legacy pasan a `redirectTo` con `replace` (mismo comportamiento, una sola
+  representación). `/Home` y `/login` dejan de existir; Login navega a `/`.
+- Se quitaron los `title`/`showBack`/`onBack` redundantes de 20+ páginas.
+
+**Decisiones:**
+- No se cambiaron las URLs en esta fase (riesgo cero para la PWA instalada). La
+  Fase 2 las canoniza con redirects y builders.
+- No se movió el estado de lista (tab/mes) a la URL todavía: es Fase 3 y toca la
+  lógica interna de las listas, no la navegación.
+- Los wizards conservan `navigate(-1)` en sus headers propios; se migran cuando se
+  toque cada uno.
+- El manifiesto importa las páginas y las páginas importan `Layout`, que importa el
+  manifiesto. Es un ciclo benigno: `ROUTES` y `getParentRoute` solo se leen en
+  render, nunca durante la evaluación del módulo. Verificado sirviendo el build.
+
+**Verificación:** `npm run build` sin warnings y 29 tests pasan. App servida desde
+`build/` renderiza Login sin errores de inicialización.
+
+**Archivos nuevos:** `src/navigation/{modules,routes,paths,useCurrentRoute}.js`,
+`src/components/layout/ScrollToTop.jsx`.
+**Archivos borrados:** `src/components/layout/navigation.js`,
+`src/components/layout/navUtils.js`.
+
+---
+
+### 2026-10-22 — Core de navegación (Fase 2: URLs canónicas)
+
+**Qué se hizo:**
+- **Esquema canónico** con jerarquía real en la URL:
+  - `/finanzas/gastos`, `/finanzas/ingresos`, `/finanzas/tarjetas/:cardId`,
+    `/finanzas/exchanges/nuevo`, `/finanzas/movimientos/nuevo`, `/finanzas/devoluciones`.
+  - `/ahorros`, `/ahorros/:fundId`, `/ahorros/:fundId/agregar|retirar|editar`.
+  - `/habitos`, `/habitos/:habitId`, `/habitos/nuevo`.
+  - `/plantas`, `/plantas/:plantId`, `/plantas/nueva`.
+  - Acciones multi-planta: `/plantas/log`, `/solucion`, `/suplemento`, `/insecticida`,
+    `/poda`, `/transplante`, `/foto` con `?plantId=` opcional (preselección).
+  - Acciones de una planta: `/plantas/:plantId/etapa|peso|archivar|ambiente`.
+  - `/plantas/ambientes`, `/plantas/nutrientes/...`.
+  - `/ajustes`, `/ajustes/perfil`, `/ajustes/ayuda`, `/ajustes/notificaciones/nueva`,
+    `/ajustes/animacion`.
+- **`paths.js`** pasó a ser la única forma de armar URLs: builders para cada
+  pantalla + `withQuery()` + `resolvePath()`. Se migraron **todas** las llamadas a
+  `navigate()` y los `to` de los links. No quedan paths literales fuera de
+  `routes.js`/`paths.js`.
+- **`LEGACY_ROUTES`** + `LegacyRedirect`: las URLs viejas redirigen con `replace`
+  conservando query y `state`. El redirect soporta mover query a path
+  (`?id=` → `/:id`), renombrar query (`id` → `plantId` / `entryId`) y fallback si
+  falta el id. Ej: `/Planta/?id=x` → `/plantas/x`, `/LogPlanta?id=x&date=D` →
+  `/plantas/log?plantId=x&date=D`.
+- **Ids de entidad por `useParams()`**: Plant, tarjeta, fondo, hábito y todos los
+  wizards de plantas. Los wizards multi-planta leen `?plantId=`; los de una planta
+  leen el path param. Se eliminaron los `checkSearch(location.search)` de las
+  páginas ruteadas.
+- **AppBar mobile**: ahora muestra **un solo icono** (atrás en hijos, hamburguesa en
+  raíces de módulo), siguiendo la convención de Material. Se revirtió el
+  back+hamburguesa de la Fase 1.
+- **Bug fix lateral**: `PlantProfilePhotoDialog` usaba `onSelectPhoto` pero `Plant`
+  le pasaba `onSelect`; el click en una foto no hacía nada. Se unificó en `onSelect`.
+- Se borró `components/plants/PlantIcon.jsx` (sin uso y con URL vieja hardcodeada).
+- **Fix de `resolvePath`**: el reemplazo de `:param` se comía la barra
+  (`/ahorros/:fundId` → `/ahorrosabc`). Afectaba el back de `card-edit` y todos los
+  redirects legacy con path params. Ahora reemplaza por `/${seg(value)}`. Se detectó
+  con un test temporal de los redirects (5 casos, borrado después).
+- `configHelpers` normaliza las URLs legacy guardadas en notificaciones para mostrar
+  el label correcto. El fallback de click de las notificaciones (`functions` y
+  service worker) pasó a `/finanzas/gastos`.
+
+**Decisiones:**
+- **Acciones multi-planta sin path param**: el wizard permite elegir varias plantas;
+  `/plantas/log` + `?plantId=` expresa "abrir el log, preseleccionando esta planta".
+  Un `/plantas/:plantId/log` habría mentido sobre el alcance.
+- **Legacy en un array aparte (`LEGACY_ROUTES`)**: el manifiesto canónico queda
+  legible y `useCurrentRoute` no matchea redirects.
+- **Redirects con `<Navigate replace>`**: no ensucian el historial; el botón atrás
+  del navegador no vuelve a la URL vieja.
+
+**Verificación:** build limpio, 29 tests pasan. Matching de las 46 rutas canónicas
+probado con `matchRoutes` (incluye colisiones estáticas vs `:param`). Sin paths
+literales en `navigate()`/`to` fuera de `navigation/`.
+
+---
+
+### 2026-10-22 — Navegación (Fase 3: estado de lista en la URL)
+
+**Qué se hizo:**
+- Hook `useQueryState(key, default)`: lee/escribe un query param con `replace: true`
+  y borra el param cuando vuelve al default.
+- Hook `useMonthYear()`: mes/año en la URL (`?mes=&anio=`), con setter combinado
+  `setMonthYear()` para no perder uno de los dos al cruzar de año. Si coinciden con
+  el mes/año actual, no se escriben (URLs limpias).
+- **Plantas** (`Jardin`): tab (`?tab=active|harvested|archived`) y búsqueda (`?q=`)
+  viven en la URL. Recargar o volver desde un detalle restaura la pestaña y el filtro.
+- **Gastos/Ingresos, Tarjetas, Exchange y detalle de tarjeta**: mes/año en la URL.
+  El detalle de tarjeta ahora también sincroniza su mes/año, así editar/resumen
+  vuelven al período correcto.
+- **Vuelta con contexto**: las listas abren el detalle con
+  `state: { from: pathname + search }`. `Layout` prefiere `state.from` para el
+  botón atrás y cae al `parent` del manifiesto si no hay state (deep link/pestaña
+  nueva). Aplica a planta, tarjeta, fondo y hábito.
+- **`SubirResumenTC`** vuelve a la lista de tarjetas con `mes/anio` (antes perdía
+  el período cuando se abría desde el listado desktop).
+- **`PagarTarjeta`** cierra contra la lista de tarjetas con el período actual (el
+  wizard dejó de hacer un `navigate('/tarjetas')` redundante y delega en `onClose`,
+  así `Esc` sigue igual).
+- **`EditarTarjeta`** usa `state.from` para su `onBack`/éxito, así conserva el mes.
+
+**Qué NO se tocó (a propósito):**
+- `WizardShell` ni ningún `onClose`/`onBack` de wizards. La feature de `Esc`
+  (retroceder paso → cerrar) queda exactamente igual. Verificado con un test
+  temporal: `Esc` con `onBack` retrocede y no cierra; sin `onBack` cierra.
+- El cierre de wizards sigue con `navigate(-1)`; como las listas ahora viven en la
+  URL, volver desde un wizard restaura el contexto sin cambiar una línea de wizard.
+
+**Verificación:** build limpio; 29 tests pasan; hooks de URL probados con test
+temporal (lectura, escritura sin perder otros params, setter combinado, borrado al
+default). Tests temporales borrados.
+
+---
+
+### 2026-10-22 — Wizards desktop keyboard-first (Esc atrás + controles operables)
+
+**Objetivo:** completar un wizard entero desde desktop con `Tab`, `Enter`, `Espacio`, `Esc` y los caracteres del teclado.
+
+- `WizardShell`: nuevo prop `onBack`. `Esc` retrocede un paso; sin paso anterior cierra (`onClose`). Ignora el evento cuando hay un picker / menú / dialog de MUI abierto.
+- Todos los wizards quedaron cableados: `onBack` sólo cuando hay paso anterior (los que arrancan en 1 usan `step > 1`; los que muestran éxito dentro del shell gatean con `!savedSnapshot` o `step < TOTAL_STEPS`) y `onClose` con su acción de cierre existente.
+- Los wizards de un solo paso (`ArchivarPlanta`, `CrearNutriente`, `CrearInsecticida`) sólo reciben `onClose`, así Esc los cierra.
+- Nuevo `src/utils/keyboard.js` con `selectableProps` / `findSyntheticControl`: Cards y Boxes seleccionables ahora tienen rol, `tabIndex`, `aria-checked/pressed` y activación con Enter/Espacio.
+- `WizardShell` centraliza esa activación para controles custom (`Chip` de MUI incluido) y ya no secuestra Enter cuando el foco está en un botón/link/select nativo.
+- Foco contenido en el sheet: respeta `autoFocus`, si no enfoca el primer seleccionable, cicla con Tab/Shift+Tab y devuelve el foco al cerrar.
+- Se reemplazaron los `<Box onClick>` que hacían de botón en `CreateFundWizard` por `Button` reales (foco + Enter + estado disabled).
+- Foco visible en `index.css` para `[data-wizard-selectable]`.
+
+**Archivos:** `src/components/shared/WizardShell.jsx`, `src/utils/keyboard.js`, `src/index.css`, `PlantMultiSelect`, `TarjetasPaymentWizard`, `CreateFundWizard`, `NewTransaction`, `NuevaTarjeta`, `NuevaNotificacion` + los 28 wizards que usan el shell.
+
+---
+
+### 2026-10-22 — Fix: flechas de MonthNav en el cambio de año
+
+**Síntoma:** en `/gastos`, al llegar a enero y presionar `←` quedaba en **enero del año anterior** (y cada tecla repetía año−1). Lo mismo con `→` desde diciembre: quedaba en **diciembre del año siguiente**.
+
+**Causa:** `MonthNav.goPrev/goNext` llamaban `onMonthChange(12)` y `onYearChange(year - 1)` por separado. Cada setter de `useMonthYear` parte del mes/año del render actual, así que la segunda llamada pisaba a la primera (`setMonth(12)` + `setYear(2025)` terminaba en `mes=1&anio=2025`).
+
+**Fix:** al cruzar el año, `MonthNav` usa el callback combinado `onJump(m, y)` (una sola navegación atómica). Dentro del año sigue usando `onMonthChange`. Test de regresión en `MonthNav.test.jsx` (enero←, diciembre→, y cambio normal).
+
+**Archivos:** `src/components/shared/MonthNav.jsx`, `src/components/shared/MonthNav.test.jsx`.
+
+---
+
+### 2026-10-22 — Backdrop de wizards: la pantalla anterior queda detrás
+
+**Síntoma:** en Ahorros el sheet del wizard mostraba el chrome difuminado detrás,
+pero en Gastos (Nuevo movimiento) y otros módulos el fondo quedaba negro. Aun con
+el chrome, el contenido del módulo no aparecía: el wizard reemplazaba la página.
+
+**Fix:** los wizards ahora se apilan como overlay sobre la pantalla de origen.
+Nuevo `src/navigation/AppRoutes.jsx`:
+
+- guarda la última location "real" (no wizard) y la mantiene montada;
+- renderiza `<Routes location={background}>` para la página de origen y un segundo
+  `<Routes>` para el wizard actual, sin `Layout` (el fondo ya lo aporta la página);
+- scrollea en `body` bloqueado mientras el overlay está abierto;
+- si se entra directo por URL (sin página previa) envuelve el wizard en `Layout`.
+
+La location scoped de React Router hace que la página de fondo siga leyendo su
+propia URL (`useLocation`, `useSearchParams`, `useCurrentRoute`), así el mes/tab/
+título del fondo no se contaminan con la URL del wizard. Las páginas wizard de
+Ahorros y `SubirResumenTC` dejaron de renderizar `Layout` por su cuenta; el
+manifiesto las marca con `wizard: true`.
+
+**Archivos:** `src/navigation/AppRoutes.jsx` (nuevo),
+`src/navigation/AppRoutes.test.jsx` (nuevo), `src/App.js`,
+`src/navigation/routes.js`, `src/pages/savings/AgregarAFondo.jsx`,
+`src/pages/savings/RetirarDeFondo.jsx`, `src/pages/finances/SubirResumenTC.jsx`,
+`src/components/layout/ScrollToTop.jsx`.
+
+---
+
+### 2026-10-22 — RDWC: volumen de solución según la maceta (10 L vs 3 L)
+
+**Qué se hizo:**
+- El volumen del sistema dejó de ser un total manual (`systemVolume`). Ahora se
+  deriva de la maceta y del nuevo `centralVolume` del ambiente.
+- Macetas de **10 L**: las plantas comparten un único recipiente → la solución
+  usa **10 L** (no se multiplica por la cantidad de plantas).
+- Macetas de **3 L** (sistema 4+1): **4 satélites × 3 L + `centralVolume`**.
+- `centralVolume` se carga desde el menú de la tarjeta del ambiente
+  ("Vol. RDWC": wizard con numpad y paso de revisión). Tiene doble bloqueo:
+  ambiente vacío + switch RDWC activo. Si falta, el wizard de solución frena y
+  pide cargarlo.
+- `getAmbienteSystemVolume` reemplazado por `getRdwcSolutionVolume` +
+  `usesRdwcSatellites` en `plantsHelpers`.
+- El paso "Revisar" muestra el desglose: recipiente compartido o satélites +
+  balde central.
+
+**Archivos:** `plantsHelpers.jsx`, `plantsHelpers.test.js`, `AmbienteForm.jsx`,
+`AmbienteCard.jsx`, `SetearVolumen.jsx` (nuevo), `Ambientes.jsx`,
+`NuevaSolucion.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 37 tests pasan.
+
+---
+
+### 2026-10-24 — Navegación por día con flechas en /plantas/:plantId
+
+- `←` / `→` mueven el día seleccionado un día hacia atrás/adelante. `Shift` + `←` / `→`
+  salta una semana entera. El listener vive en `Plant.jsx` (aplica a mobile y desktop),
+  ignora inputs, diálogos/menús y no secuestra las flechas cuando hay un wizard
+  abierto encima.
+- `WeekStrip` acepta `followSelectedDay`: al mover el día fuera de la semana visible,
+  el strip pasa a la semana del día seleccionado con la misma transición deslizada
+  que el swipe mobile (la semana nueva entra desde el lado hacia el que se navega).
+  La semana visible se deriva directo de `selectedDay`, sin estado intermedio, y al
+  interrumpir una transición se usa `translateX.jump()` para resetear la velocidad
+  (si se usaba `set()`, el spring heredaba la velocidad anterior y desbordaba).
+  El transform de arranque se aplica a mano en el layout effect (antes del paint)
+  para que no se vea un frame de la semana nueva en reposo al inicio. El label de
+  mes/año hace un crossfade corto cuando cambia, así no aparece de golpe mientras
+  la semana anterior todavía se está deslizando.
+- **Color de etapa en `DayCell`:** se sacó la `transition: background-color` del
+  fondo del día. Al cambiar de semana, React reutiliza las celdas por índice y el
+  fondo animaba desde el color de la fila anterior (la semana que estaba fuera de
+  pantalla) hacia el color correcto, produciendo un flash de color al arrancar la
+  transición. Ahora el color de etapa se aplica instantáneo y la semana vieja
+  conserva sus colores mientras se desliza.
+  Así el header de mes/año (`showMonthLabel`) se mantiene actualizado al cruzar
+  semanas/meses.
+- `WeekStrip` acepta `hideArrows`; `PlantDesktop` lo usa para sacar las flechas
+  de semana del strip (la navegación pasa al teclado). El resto de los usos del
+  `WeekStrip` (Hábitos) no cambia, salvo que sus flechas ahora deslizan en el
+  sentido correcto (la semana nueva entra desde el lado hacia el que se navega).
+- El `WeekStrip` mobile de `/plantas/:plantId` también recibe `showMonthLabel`,
+  así el mes/año se ve en mobile. La transición de semana usa el mismo spring
+  (`stiffness 170`, `damping 30`, `mass 1.2`) tanto en desktop como en el swipe
+  mobile.
+
+**Archivos:** `src/pages/plants/Plant.jsx`, `src/components/plants/PlantDesktop.jsx`,
+`src/components/plants/WeekStrip.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 39 tests pasan.
+
+---
+
+### 2026-10-24 — Rediseño desktop de /plantas/:plantId
+
+- Nueva variante explícita `components/plants/PlantDesktop.jsx`, elegida en `Plant.jsx`
+  con `useIsDesktop()`. Mobile queda sin cambios.
+- **Desktop = dashboard del cultivo**:
+  - Hero full-width con foto de perfil (el selector existente ahora sí es accesible),
+    nombre, chip de ambiente (o "Sin ambiente") y chip RDWC (si aplica). La etapa no
+    se repite como chip: se lee en el stepper.
+  - Stepper de las 4 etapas de cultivo (Germinacion → Vegetativo → Floracion → Lavado;
+    Secado/Curado son post-cosecha). Es **date-aware**: al seleccionar un día, las etapas
+    se pintan como activas / completadas / no iniciadas a esa fecha y la duración se
+    recalcula hasta el día seleccionado. Sobre cada segmento se muestran la fecha de
+    inicio y la duración en días con jerarquía visual; en Vegetativo/Floracion se agrega
+    la semana `(Sx)` como en el diseño anterior. El texto usa una paleta clara por etapa
+    (`STAGE_TEXT_PALETTE`) para contrastar con el fondo oscuro; la paleta saturada queda
+    para las barras.
+  - Fila de 4 cards-botón planas (color sólido, icono y texto centrados) debajo del
+    selector de semana: **Foto**, **Acción** (menú con Solución / Insecticida / Poda /
+    Transplante / Cambiar ambiente), **Log** y **Cambiar etapa**. Reemplazan los KPIs
+    de Día / Etapa / Ambiente / Medición y no llevan caption ni subtexto.
+  - Selector de semana full-width entre el hero y las acciones (solo el `WeekStrip`,
+    sin las acciones del día) con header propio para el mes/año de la semana visible
+    (contraste independiente del color de etapa) y densidad compacta.
+  - Debajo de las acciones, layout full-width: card del día (mediciones, actividad y
+    fotos) y gráfico de evolución sin títulos, para maximizar el ancho del gráfico.
+    El día seleccionado tiene jerarquía propia (fecha grande), el horario de la medición
+    va en un pill y las secciones sin datos no se renderizan (ni "sin mediciones" ni
+    "sin fotos"). Las actividades se muestran como timeline vertical (`variant="timeline"`
+    de `PlantDayActivityCard`), con icono, línea, chips y notas. El gráfico solo aparece
+    si hay mediciones históricas.
+  - Acciones de cosecha (pesos/finalizar) en una fila full-width de cards-botón cuando
+    aplica, con el mismo peso visual que la fila de acciones principal. La ficha de
+    datos y la columna derecha se eliminaron.
+- `Plant.jsx` centraliza la navegación: nuevo `openAction(key)` reutilizado por el menú
+  mobile y por la card de acciones desktop. También expone `ambiente`, `canChangeStage`
+  y los handlers de peso/archivo.
+- Design system: `CardHeader` + `InfoRow` extraídos a `design-system/DashboardCard.jsx`
+  (los usaba `ConfiguracionDesktop` y ahora también el detalle de planta).
+- Verificado con datos mock en 1440px: planta en floración, en secado (acciones de
+  cosecha) y archivada. Build limpio; 37 tests pasan.
+
+---
+
+### 2026-10-24 — Fix: Enter en el paso de plantas de los wizards
+
+**Síntoma:** al abrir `Nueva Solucion` desde una planta (`?plantId=`), el foco inicial
+caía en la primera card del multi-select. Presionar `Enter` la deseleccionaba en lugar
+de avanzar al siguiente paso.
+
+**Fix:** en `WizardShell`, el auto-foco de desktop ya no roba el foco cuando el primer
+control del paso es `role="checkbox"` (listas multi-select). El foco queda en el sheet,
+así `Enter` ejecuta `onEnter` (avanzar) y el usuario entra con `Tab` a la lista para
+activar opciones con `Espacio`/`Enter`. Aplica a todos los wizards con multi-select.
+
+**Archivos:** `src/components/shared/WizardShell.jsx`, `src/components/plants/PlantDesktop.jsx`
+(stepper de 4 etapas), `src/components/shared/WizardShell.keyboard.test.jsx` (regresión),
+`CLAUDE.md`.
+
+**Verificación:** build limpio; 39 tests pasan.
+
+---
+
+### 2026-10-25 — Log diario: listado del paso 1 separado por ambiente
+
+- El paso 1 de `LogPlantaWizard` mantiene el orden de estados **SIN LOG → CON LOG → COMPLETAS** y, dentro de cada estado, separa las plantas por ambiente con un subencabezado (`Ambiente N` / `Sin ambiente`). Los ambientes se ordenan por número (1, 2, 3...) y `Sin ambiente` queda al final.
+- Nuevo helper `groupPlantsByAmbiente(plants, ambientes)` en `plantsHelpers`: agrupa conservando el orden original de las plantas, ordena numéricamente y manda al final las que no tienen ambiente o cuyo `ambienteId` ya no existe. Tests en `plantsHelpers.test.js`.
+- Se conservan el filtro por ambiente al seleccionar (`scopePlantId` / `getAmbientPlants`), el bloque RDWC (`rdwcGroups`) y el filtro de estado (`activeGroup`). El subencabezado muestra el chip RDWC cuando el ambiente lo es.
+- Se corrige el estado vacío del paso 1: ahora aparece "No hay plantas activas" cuando no hay plantas visibles (antes la condición era imposible).
+
+**Archivos:** `src/pages/plants/LogPlantaWizard.jsx`, `src/components/plants/plantsHelpers.jsx`, `src/components/plants/plantsHelpers.test.js`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 42 tests pasan.
+
+---
+
+### 2026-10-25 — Nueva Solución: seleccionar todo el grupo visible por defecto
+
+- Al entrar a `/nuevaSolucion` (normalmente desde una planta con `?plantId=`), la selección inicial ya no es sólo la planta de origen: se preseleccionan todas las plantas visibles del ambiente (o todas las que se muestran si se entra sin origen). Fuera de RDWC se excluyen las incompatibles (otra etapa u otra maceta), que siguen apareciendo deshabilitadas en el multiselect.
+- El usuario puede destildar manualmente las plantas que no apliquen; el resto del wizard no cambia.
+
+**Archivos:** `src/pages/plants/NuevaSolucion.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 42 tests pasan.
+
+---
+
+### 2026-10-25 — Nueva Solución: revisión keyboard-first (checklist antes de guardar)
+
+- En el paso "Revisar", el footer **Guardar solución** arranca deshabilitado hasta que estén tildados todos los ingredientes de la receta.
+- `Enter` va tildando el siguiente ingrediente pendiente, en orden. Cuando ya no queda ninguno, el mismo `Enter` guarda la solución (el botón ya está habilitado). `Espacio` sobre un ingrediente lo tilda/destilda puntualmente.
+- `Esc` desmarca el último ingrediente chequeado (el estado guarda el orden de chequeo). Cuando el checklist queda vacío, recién ahí retrocede al paso anterior (`onBack` del `WizardShell`).
+- `handleSubmit` se protege con un ref para evitar dobles envíos por Enter repetido.
+- Si la receta no tiene ingredientes (o ninguno con dosis > 0), se considera completa y el botón queda habilitado.
+- **Layout desktop**: el paso "Revisar" usa una grilla de dos columnas (resumen con plantas, agua y nota a la izquierda; checklist a la derecha) y el sheet se ensancha a 800px sólo en ese paso. El bloque "PREPARAR" pasó de hero centrado a una card compacta. En mobile se apila en orden contexto → receta → nota. Objetivo: que la receta típica entre sin scroll.
+- En la pantalla de éxito, `Enter` dispara "Cargar otra". Al desmontarse `WizardShell` el foco puede volver al elemento de fondo, por eso se enfoca el botón primario y el handler ignora controles nativos sólo si están dentro de la pantalla de éxito (ej. "Volver"). En `LogPlantaWizard`, `onEnter` también resuelve `savedSnapshot` → `handleLoadAnother()` para no reenviar el log guardado.
+- El header del paso "Revisar" pasó de `Revisar` + subtítulo a un título grande con la etapa/semana: `Semana 4 - Floracion`. Para etapas sin cronograma semanal (Lavado de Raices, Secado, Curado, etc.) muestra sólo la etapa. El título usa el color de la etapa (variantes claras para fondo oscuro) para que cada fase tenga presencia visual.
+
+**Archivos:** `src/pages/plants/NuevaSolucion.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 42 tests pasan.
+
+---
+
+### 2026-10-25 — Log diario: fecha full-width sin labels en Revisar
+
+- En el paso "Revisar" del Log diario se quitaron el título de sección **FECHA** y el texto **Fecha del registro**. El `DatePicker` queda como único control, full-width, con borde tipo pill (`borderRadius: 999`) y mostrando sólo la fecha y el icono de calendario. Se mantiene un `aria-label` para accesibilidad.
+
+**Archivos:** `src/pages/plants/LogPlantaWizard.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 42 tests pasan.
+
+---
+
+### 2026-10-25 — Nueva Solución: registro de dosis original/aplicada + presets
+
+- Nuevo helper `buildDoseAdjustment({ originalDose, appliedDose, presetPercent })` en `plantsHelpers` (con tests): normaliza la dosis del cronograma y la aplicada, conserva el preset (25/50/75) aunque la dosis se redondee y marca `edited`.
+- En cada paso de nutriente, la etapa/semana aparece como pill con el color claro de la etapa y el **nombre del nutriente** pasa a ser el título principal (h4). Se compactó el numpad (botones más bajos, menos gaps y padding) para que la pantalla entre sin scroll. Se agregan botones **25% / 50% / 75%** que aplican ese porcentaje de la dosis original y se resaltan cuando están activos. Si se escribe a mano, se descarta el preset.
+- Los presets y las teclas on-screen del numpad hacen `blur()` después del click: así el siguiente Enter ejecuta la acción del wizard (avanzar) en lugar de volver a pulsar el botón que quedó enfocado.
+- La solución guardada en `irrigations` agrega por nutriente `originalDose`, `appliedDose`, `dosePercent` y `edited`, más un resumen `doseAdjustments` con los nutrientes modificados.
+- Paso "Revisar": cada fila muestra la dosis original tachada, la aplicada y un chip con el porcentaje.
+- `/planta`: las actividades del día muestran una lista única por nutriente (sin título): el nombre y el total `X ml` con más jerarquía, y toda la información de dosis (`original tachada → aplicada (Z%)`) dentro de un chip. El tooltip del gráfico muestra el bloque **Dosis ajustadas** en líneas separadas por nutriente, debajo de `X L · N nutrientes`.
+- Compatibilidad: las entradas viejas no tienen los campos nuevos y se muestran como antes.
+
+**Archivos:** `src/pages/plants/NuevaSolucion.jsx`, `src/components/plants/plantsHelpers.jsx`, `src/components/plants/plantsHelpers.test.js`, `src/components/plants/PlantDayActivityCard.jsx`, `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 46 tests pasan.
+
+---
+
+### 2026-10-25 — Wizards: Enter avanza después de elegir plantas con mouse
+
+- `PlantMultiSelect`: cada card agrega `onMouseDown` con `preventDefault()`. Un click de mouse ya no deja el foco en la card, así el siguiente Enter ejecuta la acción del wizard (por ejemplo "Siguiente") en vez de volver a togglear la planta recién elegida. Tab/Espacio/Enter siguen funcionando para seleccionar con teclado.
+- Arregla el flujo después de "Cargar otro" en el Log diario: elegir una planta con mouse y presionar Enter ahora avanza en lugar de deseleccionarla.
+
+**Archivos:** `src/components/plants/PlantMultiSelect.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 46 tests pasan.
+
+---
+
+### 2026-10-25 — /planta: horario con más jerarquía, sin título "MEDICIÓN"
+
+- Desktop (`PlantDesktop`): se quitó el rótulo "MEDICIÓN"; el horario pasó a una pill más grande (`h6`, peso 800) con icono de reloj, como encabezado del bloque de mediciones.
+- Mobile (`Plant`): se quitó el rótulo "MEDICIÓN"; el card de fecha/horario queda como encabezado.
+
+**Archivos:** `src/components/plants/PlantDesktop.jsx`, `src/pages/plants/Plant.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 46 tests pasan.
+
+---
+
+### 2026-10-25 — /planta desktop: el hero sigue la etapa del día seleccionado
+
+- `PlantDesktop` calcula `stageKey` desde `stageRanges` y `selectedDay` (UTC mediodía, mismo criterio que `StageProgress`) en lugar de usar siempre la etapa actual de la planta. Así el fondo/borde del hero, el icono y el botón de foto cambian al navegar por días de otras etapas.
+
+**Archivos:** `src/components/plants/PlantDesktop.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 46 tests pasan.
+
+---
+
+### 2026-10-25 — Cambiar Etapa: filtro por ambiente sin cosechadas
+
+- `CambiarEtapa` ahora usa `getAmbientPlants(activePlants, plantId, { excludeHarvested: true })`, igual que los otros wizards. Se limita al ambiente de origen y saca las plantas en Secado/Curado; si la planta de origen ya está cosechada, queda sólo ella.
+
+**Archivos:** `src/pages/plants/CambiarEtapa.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 49 tests pasan.
+
+---
+
+### 2026-10-25 — Cambiar ambiente: sin plantas cosechadas
+
+- `CambiarAmbiente` usa `getAmbientPlants(activePlants, plantId, { excludeHarvested: true })`, igual que el resto de los wizards. Las plantas en Secado/Curado/Enfrascado ya no aparecen en el listado: `buildStageChange` les limpia el `ambienteId` al cosecharlas, así que quedaban mezcladas en el grupo "Sin ambiente". Si la planta de origen ya está cosechada, queda sólo ella.
+
+**Archivos:** `src/pages/plants/CambiarAmbiente.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 50 tests pasan.
+
+---
+
+### 2026-10-26 — Nuevo movimiento: flechas en Categoría + Enter en el check
+
+- **Paso Categoría:** el grid se recorre con el teclado. Al entrar, el foco arranca en la categoría elegida (si se volvió atrás) o en la primera. `←`/`→` mueven una posición y `↑`/`↓` una fila (3 columnas). `Enter` elige la categoría enfocada; si ya estaba elegida, avanza al paso siguiente en vez de re-seleccionarla. El resaltado sigue al foco: sólo la card enfocada muestra borde, icono y texto en el color del tipo (rojo gasto / verde ingreso), sin outline externo; la categoría ya seleccionada no queda marcada al navegar a otra.
+- **Pantalla de éxito:** `Enter` ejecuta "Cargar otro" (evita reenviar el movimiento ya guardado). `Esc` cierra el wizard y vuelve a la pantalla previa al flujo (el shell no recibe `onBack` cuando hay `savedSnapshot`).
+
+**Archivos:** `src/pages/finances/NewTransaction.jsx`, `CLAUDE.md`.
+
+**Verificación:** build limpio; 66 tests pasan.
+
+---
+
+### 2026-10-26 — Auditoría mobile + design system mobile (Fase 1: Plantas)
+
+**Problema:** el desktop tiene dashboards específicos (`FinancesDesktop`,
+`CreditCardsDesktop`, `SavingsDesktop`, `PlantDesktop`, `ConfiguracionDesktop`),
+pero mobile seguía siendo el fallback de componentes pensados para desktop:
+targets de 28 px, textos de 8–10 px, grids de 3 columnas y charts de 350 px.
+El detalle de planta había perdido hero, foto y etapa en mobile.
+
+**Auditoría:** nueva `MOBILE_AUDIT.md` con:
+- diagnóstico general y 19 hallazgos transversales (P0/P1/P2),
+- tabla pantalla por pantalla con las 46 rutas canónicas,
+- plan por fases y criterios de aceptación mobile.
+
+**Fundación mobile (design system):**
+- `layoutTokens.js`: `TAP_TARGET` (44), `MOBILE_ROW_HEIGHT` (56),
+  `MOBILE_SECTION_GAP`, `MOBILE_RADIUS`, `MOBILE_SHEET_RADIUS`,
+  `MOBILE_CARD_PADDING`, `MOBILE_CHART_HEIGHT` (240) y `MOBILE_ACTION_SPACE`.
+- Nuevas primitivas: `SectionLabel`, `EmptyState`, `PressableRow`, `StatTile`,
+  `ActionTile`.
+- Endurecidas: `SegmentedTabs` (42 px mobile), `DashedAddCard` (superficie de
+  72 px en mobile; desktop conserva el botón centrado), `KpiTile` (tipografía
+  responsive), `GhostStatCard` (96 px, sin cortes), `SectionCard` (header con
+  icono tintado en vez de `primary.dark`), `ChartCard` (padding mobile).
+- `index.css`: tap highlight transparente, `text-size-adjust`, inputs MUI a
+  16 px en mobile (evita zoom de iOS), scrollbars ocultas en mobile y
+  `min-height: 100dvh`.
+- `IconButton size="small"` pasa a 44 px mínimo en mobile.
+- `MonthNav`: flechas de 44 px, "Hoy" sólo aparece fuera del mes actual.
+- `AppBar`: back/menú/avatar con target de 44 px.
+- `BottomNav`: labels 11 px e iconos 23 px.
+
+**Plantas (rediseño mobile):**
+- `Jardin`: buscador pill de 44 px, tabs con conteos, grupos de ambiente con
+  número + acento, grid 2×2 de `PlantTile` cuadrado con chip/nombre/días
+  centrados y filas nativas para cosechadas/archivo. La acción de alta vive
+  únicamente en el `DashedAddCard` al final del listado (y en el `EmptyState`
+  cuando no hay plantas). Desktop conserva `PlantCard` y el layout anterior.
+- `PlantTile` (nuevo en `PlantShared`): foto, chip de etapa, cantidad, nombre,
+  días y genética sobre gradiente. `PlantCard` y `PlantRow` pasaron de
+  `Box onClick` a `ButtonBase` (teclado + foco).
+- Detalle de planta mobile: hero con foto editable, chips de **Ambiente** y
+  **RDWC** (sin chip de etapa ni días), color/borde e icono según la etapa de
+  la **fecha seleccionada** (`getStageIcon`, igual que desktop) y ficha corta
+  (genética/maceta/cantidad). Progreso de etapas date-aware; acciones 2×2 con
+  `ActionTile` sólido (icono grande y texto centrado, también en desktop);
+  mediciones centradas con `StatTile` y **sin** botón "Registrar" en la
+  sección (se usa la acción Log); pesajes como `StatTile`; actividad en
+  timeline; chart de 250 px; menú de acciones con `PressableRow`.
+- `WeekStrip`: día de 62 px con círculo de 34 px, labels legibles y `ButtonBase` con `aria-pressed`. Las celdas tienen fondo recto (sin radio por día); la card padre de desktop conserva sus bordes redondeados. Denso en desktop/PlantDesktop para no alterar su escala.
+- `Ambientes`: header de card en dos filas (identidad + RDWC), chip
+  RDWC/Sustrato, `PlantTile` en mobile y `EmptyState` con CTA.
+- `Nutrientes`: card mobile con menú de opciones (eliminar de la biblioteca),
+  targets de 44 px y chips de dosis legibles.
+
+**Otras pantallas:**
+- Home: `SectionLabel`, QuickActions con 3 `ActionTile` sólidos en mobile y
+  desktop, KPIs con tipografía responsive y charts de 230/170 px en mobile.
+- `PlantDesktop` dejó su `ActionTile` local y usa el mismo `ActionTile` del
+  design system: la fila de acciones de planta es idéntica en mobile y desktop.
+- Tarjetas: nombre y últimos 4 en la tarjeta visual; gutter de 16 px en el
+  carrusel mobile; botón Pagar de 44 px.
+- Ahorros: resumen mobile con ARS como hero + USD/Fondos; FundCard con botones
+  de 44 px y menú de 44 px.
+- Historial de fondo: stat tiles y acciones con `ActionTile`.
+- Exchange/Finanzas: menos padding inferior artificial; tipografía del resumen
+  ajustada para 320 px.
+- Hábitos: checkbox de 44 px, filas de 52 px y botón de edición de 44 px.
+- Configuración: `SectionCard` moderna, chips de notificación de 22 px, cámara
+  de 36 px y close de 44 px.
+
+**Decisiones:**
+- El desktop no se reescribe: QuickActions y `DashedAddCard` conservan su
+  variante desktop; `PlantDesktop`, `SavingsDesktop`, `FinancesDesktop`,
+  `CreditCardsDesktop`, `ConfiguracionDesktop` siguen intactos.
+- La foto manda en mobile: el jardín usa tiles cuadrados centrados en vez de comprimir el `PlantCard` de escritorio.
+- El FAB de nueva planta sólo existe en mobile y en la tab Activas.
+- Se prioriza `ButtonBase`/`PressableRow` sobre `Box onClick` para que el foco y
+  el teclado funcionen igual que en desktop.
+
+**Pendiente (Fase 2/3):** `Perfil` legacy (`/ajustes/perfil`, sin entrada en el
+Drawer) sigue con el diseño viejo; falta QA visual real a 390/768 px, tests de
+layout mobile y revisar los 28 wizards a 320 px.
+
+**Archivos:** `MOBILE_AUDIT.md` (nuevo), `CLAUDE.md`,
+`src/design-system/{layoutTokens,index,SectionLabel,EmptyState,PressableRow,StatTile,ActionTile,PageContainer,SegmentedTabs,SectionCard,KpiTile,GhostStatCard,ChartCard}.jsx`,
+`src/index.css`, `src/components/layout/{AppBar,BottomNav}.jsx`,
+`src/components/shared/MonthNav.jsx`,
+`src/components/plants/{PlantShared,AmbienteCard,WeekStrip,PlantEvolutionChart,PlantDesktop}.jsx`,
+`src/pages/plants/{Jardin,Plant,Ambientes,Nutrientes}.jsx`,
+`src/components/home/{QuickActions,HomeCharts}.jsx`,
+`src/components/finances/{TarjetaVisualCard,TarjetasListView,FinancesMonthSummary}.jsx`,
+`src/pages/finances/{Finances,Exchanges,CreditCards}.jsx`,
+`src/pages/savings/{Savings,FundHistory}.jsx`,
+`src/components/savings/FundCard.jsx`,
+`src/components/habits/{HabitsDayCard,HabitsListView}.jsx`,
+`src/pages/basics/{Configuracion,Home}.jsx`.
+
+**Verificación:** build limpio sin warnings; 74 tests pasan. QA visual con datos
+mock en iframe a 390×844 y 320×700: `scrollWidth === viewport` en todas las
+pantallas, 0 targets < 44 px y 0 texto funcional < 11 px (excluyendo el splash).
+El mock y el preview fueron temporales y se eliminaron antes del build final.
+Pendiente: matriz con datos reales y QA de los 28 wizards a 320 px.
+
+---
+
+### 2026-10-27 — /planta: barras de etapa con % del día seleccionado
+
+- El progreso de etapas (`StageProgress` en desktop, `MobileStageProgress` en
+  mobile) ahora llena cada barra en proporción a la etapa vivida hasta la fecha
+  seleccionada: día 1 de 10 = 10%, día 6 = 60%.
+- Etapa terminada: el 100% se alcanza con su fecha de fin. Etapa en curso (sin
+  fecha de fin): "hoy" es el 100%, así los días pasados muestran el avance real
+  y navegar a una fecha futura queda topeado en 100% (nunca 150%).
+- Nuevo helper `getStageProgress(startDate, endDate, selectedDay, now)` en
+  `plantsHelpers`, reutilizado por ambas variantes y cubierto con tests. En
+  desktop la barra suma el porcentaje junto a la duración y ambas exponen
+  `role="progressbar"`.
+- Archivos: `src/components/plants/{plantsHelpers.jsx,plantsHelpers.test.js,PlantDesktop.jsx}`,
+  `src/pages/plants/Plant.jsx`, `CLAUDE.md`.
+- Verificación: 77 tests pasan; build compila (quedan 2 warnings previos de
+  variables sin usar en `Plant.jsx`: `weekStripMonth` y `flatChipSx`).
+
+---
+
+### 2026-10-27 — Gráfico de evolución: pH medido + pH regulado en la misma línea
+
+- `PlantEvolutionChart` arma la serie de pH con hasta dos puntos por día: la
+  medición (`ph`) en el índice del día y, si ese día hubo regulación, `phReg`
+  un poco más a la derecha (`REGULATION_OFFSET = 0.35`). Los días sin
+  regulación quedan con un solo punto: no se inventa un segundo valor ni se
+  abre un hueco.
+- La línea usa `curve: 'straight'` para no dibujar valores que no se midieron.
+  El tooltip distingue **medición** de **regulación** y, en la regulación,
+  muestra el pH corregido y el pH medido antes. EC/PPM/temp repiten el valor
+  del día en el punto de regulación para compartir el mismo eje X.
+- `LogPlantaWizard` ya no pisa `time` al guardar la regulación: guarda
+  `phRegTime` y conserva la hora de la medición. Los logs viejos siguen
+  funcionando; si no tienen `phRegTime` se usa `time` (que en esos registros
+  era la hora de la regulación).
+- El zoom y el tooltip se ajustan al nuevo eje: el último punto puede quedar a
+  la derecha del índice entero del día. El crosshair del hover queda fino y
+  sólido; se desactiva sólo el recuadro de fecha del eje X porque el tooltip
+  propio ya muestra la fecha y el momento (medición/regulación).
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`,
+  `src/pages/plants/LogPlantaWizard.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 84 tests pasan.
+
+---
+
+### 2026-10-30 — Gráfico de evolución: puntas suavizadas
+
+- Las series de `PlantEvolutionChart` pasan de `curve: 'straight'` a
+  `curve: 'smooth'`: la línea se ve curva y las puntas quedan suavizadas. La
+  curva sigue pasando por cada punto medido, pero el tramo entre dos puntos ya
+  no es recto (decisión estética priorizada sobre la fidelidad estricta del
+  trazo).
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; comparación visual con ApexCharts en 1440px.
+
+### 2026-10-30 — Gráfico de evolución: las fotos no son acciones
+
+- Las fotos (`timeline` type `image`) se excluyen de `dateGroups` en
+  `PlantEvolutionChart`: ya no generan línea punteada vertical ni aparecen en
+  el bloque **Acciones** del tooltip. Tampoco tiñen las líneas multi-acción de
+  un día que combina foto + riego/poda.
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio.
+
+### 2026-10-31 — Gráfico de evolución: aislar una variable y su media
+
+- Los chips de la leyenda ahora activan una variable (`pH`, `EC`, `PPM`,
+  `Temp`): el gráfico deja visible sólo esa serie y oculta las demás. El chip
+  activo queda resaltado con su color y muestra la media; se sale del foco
+  tocando el mismo chip o el botón **Todas**.
+- En modo foco se dibuja la media como línea horizontal sólida (anotación
+  `yaxis` con `strokeDashArray: 0`) y con su valor rotulado. La media se
+  calcula sobre las mediciones reales (sin interpolar ni repetir valores entre
+  días); en pH incluye también `phReg` y en EC usa la misma escala ×500 que la
+  serie.
+- Si hay zoom, la media se calcula sólo con las mediciones dentro del rango
+  visible y se recalcula 250 ms después del último evento de zoom (al soltar,
+  no en cada frame). Sin zoom vuelve a la media de todo el historial. La
+  anotación se actualiza aparte de las opciones de React para no resetear el
+  zoom; al aislar o cambiar de variable el rango visible se repone después del
+  update de series/ejes.
+- Los ejes se recalculan para la variable aislada: EC se rotula en mS/cm (no
+  en la escala interna de PPM), y pH/Temp conservan sus rangos. El tooltip
+  muestra sólo la variable visible y, al aislar EC/PPM/Temp, el punto de
+  regulación de pH se trata como una repetición del día (no como regulación).
+- Al resetear el zoom con una variable aislada se repone la serie enfocada
+  después de `resetSeries` (que internamente vuelve a todas las series). Al
+  cambiar de planta el foco se limpia.
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 143 tests pasan; comparación visual en 900px
+  (vista completa, foco pH y foco EC con tooltip, zoom 13/10–21/10, cambio de
+  variable y reset conservando el período visible).
+
+### 2026-10-31 — Gráfico de evolución: rediseño de controles
+
+- La barra superior pasa a ser un toolbar de dos extremos: los filtros de
+  series a la izquierda y los controles de zoom a la derecha (sólo desktop).
+  En mobile el zoom no se monta y los chips pueden envolver en varias líneas.
+- **Todas** queda siempre visible como chip de filtro y se marca activo cuando
+  no hay una variable aislada. Así no cambia el layout al activar una variable
+  y queda explícito cómo volver al gráfico completo.
+- Los chips de serie usan un punto circular en lugar de un cuadrado, con hover
+  y un estado activo tintado con el color de la serie. La media se muestra
+  dentro del chip activo, separada por un divisor: `media` en texto secundario
+  y el valor en el color de la serie.
+- El zoom deja el borde/fondo primario y pasa a un grupo compacto y neutro:
+  borde `divider`, fondo apenas más claro, iconos de 18px y un separador antes
+  del reset. Los botones deshabilitados quedan más apagados para no competir
+  con el gráfico.
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 143 tests pasan; revisión visual en 900px y en un
+  ancho angosto de 390px (filtros, foco activo y controles de zoom).
+
+### 2026-10-31 — Gráfico de evolución: arranca en la primera etapa registrada
+
+- El eje X numérico de Apex tomaba como mínimo el primer punto con medición y
+  como máximo el último. Si la planta tenía un cambio de etapa o un riego sin
+  log de pH/EC/PPM antes del primer registro, esos días desaparecían y el
+  gráfico empezaba directamente en la primera medición.
+- Ahora `xaxis.min`/`xaxis.max` se fijan al rango completo de categorías
+  (inicio de la primera etapa registrada → hoy, incluyendo el offset de
+  regulación final). Así el gráfico muestra los días sin mediciones, las bandas
+  de etapa y las líneas de acciones previas; la serie de medidas sigue
+  empezando en el primer log real.
+- **Germinación no se muestra**: en esa etapa no se registran mediciones. El
+  rango arranca en la primera etapa posterior (normalmente Vegetativo), usando
+  `inicioVegetativo` como fallback. Si la planta todavía no salió de
+  Germinación, no hay rango y el gráfico no se monta.
+- El zoom, el reset y la media por período visible siguen funcionando con los
+  límites fijos: al resetear se vuelve al rango completo.
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 143 tests pasan; prueba visual con nacimiento el
+  10/10, cambio a Vegetativo el 15/10, riego sin log ese día y primera medición
+  el 18/10: el eje arranca el 15/10 (sin los días de Germinación) y muestra la
+  línea de acción.
+
+### 2026-10-31 — Log diario: pH regulado dentro del mismo flujo
+
+- El wizard deja de tener dos modos (log completo / regular pH) y un segundo
+  registro posterior. Ahora hay un único flujo: plantas → pH → pH regulado →
+  EC → PPM → temperatura → revisar. `phReg` se guarda en el mismo log que las
+  demás mediciones, así que medir y regular el pH se registran juntos.
+- Se elimina el estado intermedio "con log del día, falta regular": una planta
+  con el log del día ya cargado queda en "Completas · ya registradas" y no se
+  puede volver a seleccionar. Terminado el flujo, no hay una segunda pasada.
+- La medición de pH regulado usa la misma máscara numérica que pH (1 entera +
+  2 decimales). En su paso se muestra el pH recién medido como referencia.
+- `phReg` arranca copiando el pH medido: si el pH ya estaba en rango, se avanza
+  con Enter sin tocar nada. El primer dígito que se tipea en ese paso reemplaza
+  el valor por defecto; si el usuario lo edita, deja de seguir al pH. Al volver
+  atrás y cambiar el pH, la copia se actualiza mientras no haya sido editada.
+- Si `phReg` queda igual a `ph`, no se guarda como regulación: el log conserva
+  solo `ph`. Cuando se ingresa un valor distinto, se guarda `phReg` y el
+  detalle/gráfico muestran el pH medido antes de regular.
+- Se elimina `updatePlantLogRegulations` (ya no hay actualizaciones de
+  regulación sueltas). El gráfico y el detalle siguen leyendo `phReg` del mismo
+  log y muestran el pH medido tachado.
+- Archivos: `src/pages/plants/LogPlantaWizard.jsx`,
+  `src/services/plants.js`, `src/utils/{measurements.js,measurements.test.js}`,
+  `src/pages/basics/Ayuda.jsx`, `src/components/plants/PlantEvolutionChart.jsx`,
+  `CLAUDE.md`.
+- Verificación: build limpio; 143 tests pasan.
+
+### 2026-11-01 — Gráfico de evolución: ejes Y compactos dentro del trazado
+
+- Los ejes Y dejan de reservar columnas a los costados: pasan a `floating` y
+  sus etiquetas se dibujan dentro del área de trazado, pegadas al borde
+  izquierdo/derecho y con el color de cada serie. El gráfico gana todo el ancho
+  que antes ocupaban las escalas de pH, Temp y PPM.
+- Se eliminan los títulos de eje (`pH`, `°C`, `PPM`): los chips de variables de
+  arriba ya identifican cada serie por color.
+- Las etiquetas se compactan: pH con un decimal, Temp y PPM enteros. Cuando pH
+  y Temp conviven, Temp usa una segunda columna interior para no superponerse.
+  En mobile las etiquetas siguen ocultas.
+- Las etiquetas llevan un halo del color del fondo para seguir legibles cuando
+  cruzan una línea o una banda de etapa. La etiqueta de la media se corre a la
+  derecha en pH/Temp para no quedar debajo de los valores del eje.
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; tests del gráfico y del visor pasan; comparación
+  visual con ApexCharts a 900px.
+
+### 2026-11-03 — Navegación: volver sin re-animar ni perder el scroll
+
+- **Problema:** al volver de `/plantas/:id` o `/tarjetas/:id` (gesto atrás del
+  navegador), el snapshot mostraba la lista ya cargada y, al terminar el gesto,
+  React remontaba la lista y reproducía su stagger de entrada. El contenido
+  “parpadeaba” y el scroll saltaba al tope: se sentía como un refresh.
+- **Animaciones de entrada:** `AppRoutes` ahora envuelve las rutas en
+  `SkipEnterProvider` con un valor dinámico. En navegaciones `POP` (atrás y
+  adelante del navegador), con el flag de “volver” interno o en un `REPLACE`
+  sobre la misma ruta (mes, tab, búsqueda, filtros), los
+  `AnimatedGroup`/`AnimatedItem` montan directamente visibles. La primera
+  pantalla y las navegaciones hacia adelante siguen animando.
+- **Carrusel de meses:** el `REPLACE` de `useMonthYear`/`useQueryState` es la
+  misma actualización que asienta el panel que el usuario ya vio durante el
+  swipe. Al saltear la entrada, los grupos de movimientos del mes entrante ya
+  no reaparecen animados al quedar centrados (`/gastos`, `/ingresos`,
+  `/exchanges`, tarjetas y detalle de tarjeta).
+- **Textos:** `AnimatedValue` también lee la señal de ruta. En un `REPLACE`
+  intra-pantalla o al volver reemplaza el valor sin el cruce
+  `opacity/y`, y las barras de `LinearProgress` pierden su transición. El único
+  texto que sigue animando al cambiar de mes es el label de `MonthNav`.
+- **Latencia del swipe:** el carrusel usaba un spring `200/28` que tardaba
+  ~0.7 s en considerarse terminado; recién ahí se actualizaba el mes. Se
+  reemplazó por `CAROUSEL_SPRING` (`600/45`, `restDelta: 1`, `restSpeed: 50`):
+  el panel queda centrado y el estado se actualiza en ~0.25 s. Aplica a
+  Gastos, Ingresos, Tarjetas y Exchange.
+- **Atrás interno:** `backNavigationState()` marca en `location.state` los
+  “atrás” que navegan a `state.from` (no `navigate(-1)`), así también saltean la
+  animación. Lo usan `Layout`, `EditarTarjeta` y `SubirResumenTC`.
+- **Scroll:** `ScrollToTop` guarda la posición por entrada de historial
+  (`location.key`) y por URL, y restaura la posición al volver. Los wizards
+  siguen sin tocar el scroll del fondo. Las pantallas nuevas siguen arrancando
+  arriba.
+- **`scrollRestoration` queda en `auto`:** iOS Safari lo necesita así para
+  capturar el snapshot del gesto atrás en la posición real. Con `manual`, el
+  snapshot se tomaba en `scrollY = 0`: al volver de una pantalla scrolleada se
+  veía solo el fondo. La restauración propia de `ScrollToTop` sigue actuando
+  como corrector pre-paint.
+- **Chrome:** el título del `AppBar` no anima en el montaje de un “volver” y la
+  `BottomNav` mide su muesca en layout effect, antes del primer paint. Los
+  charts de Apex usan `useSkipEnterOnMount` para no redibujar su animación de
+  entrada al volver.
+- Archivos: `src/navigation/{AppRoutes.jsx,backNavigation.js}`,
+  `src/components/layout/{ScrollToTop.jsx,Layout.jsx,AppBar.jsx,BottomNav.jsx}`,
+  `src/design-system/{AnimatedCard.jsx,DistributionChart.jsx,motionTokens.js,index.js}`,
+  `src/components/{finances,home,savings,plants}/*Chart*.jsx`,
+  `src/components/finances/{ExchangesTransactionsList,ExchangesDesktop}.jsx`,
+  `src/pages/finances/{EditarTarjeta,SubirResumenTC}.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 168 tests pasan (incluye tests nuevos de
+  `AppRoutes` —POP, flag interno y REPLACE—, `ScrollToTop`,
+  `SkipEnterProvider` y `AnimatedValue`).
+
+### 2026-11-06 — Gráfico de evolución: pH regulado en el mismo día
+
+- **Problema:** la regulación de pH se agregaba como un segundo punto en
+  `x + REGULATION_OFFSET` (0.35 días) para que se viera como un tramo propio.
+  Eso estiraba el dominio del eje a `N + 0.35`, dejaba el último tramo de las
+  bandas de 7 días recortado y obligaba a duplicar EC/PPM/Temp en ese x extra.
+  La media de pH también contaba dos muestras los días con regulación.
+- **Solución:** ahora cada día aporta **un solo punto** en la serie. El punto
+  de pH usa el valor final (`phReg ?? ph`); si hubo regulación, el pH medido se
+  dibuja como un punto hueco unido por un tallo vertical punteado que termina
+  en la línea. No se dibuja un marcador sobre el pH regulado: la serie sigue
+  continua. El tooltip muestra `pH regulado`, `pH medido` y el resto de las
+  mediciones del día (EC/PPM/Temp) en el único punto del día.
+- El header del tooltip muestra la fecha y debajo la hora del log (la misma de
+  `/plantas/:id`), con el bloque de días/semana a la derecha y centrado
+  verticalmente. Ya no se muestra el rótulo “Regulación”.
+- El eje X vuelve a terminar en `N` (`fullXMax = categories.length`, con
+  fallback de un día para no dejar el dominio vacío). El punto hueco del pH
+  medido en el primer/último día no se recorta con `grid.padding` en píxeles,
+  no extendiendo el dominio. EC/PPM/Temp ya no se duplican.
+- Los tallos y puntos medidos se dibujan en la capa SVG post-render que ya usan
+  las bandas de etapa (`drawPhRegulations`), con `pointer-events: none` y
+  redibujado en `updated`, zoom y `ResizeObserver`. Se ocultan al aislar una
+  variable distinta de pH.
+- La media se calcula con una muestra por día: pH final (`phReg ?? ph`), EC,
+  PPM y Temp reales de ese día. Se elimina el doble conteo de la regulación.
+- Archivos: `src/components/plants/PlantEvolutionChart.jsx`,
+  `src/components/plants/PlantEvolutionChart.test.js`,
+  `src/pages/basics/Ayuda.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 171 tests pasan.
+
+### 2026-11-06 — /planta: cruce suave entre fotos del mismo plano
+
+- Nuevo `CrossfadeImage` en el design system: mantiene la foto anterior montada
+  y la desvanece mientras entra la nueva, sin desplazamiento en ningún eje ni
+  salto de layout. Las fotos tomadas desde el mismo plano se leen como una
+  transformación en vez de un `pop`. Si la foto completa todavía no cargó, el
+  thumb difuminado sostiene el encuadre. Respeta `prefers-reduced-motion`.
+- `PlantDesktop` usa el crossfade en las tres tarjetas del día
+  (`Lejano`/`Cercano`/`Raíces`), así al navegar por días cada toma se cruza con
+  su equivalente.
+- `PhotoViewerDialog` aplica el mismo cruce al cambiar de foto, tanto en modo
+  día (flechas ← →) como en la galería. El zoom y el encuadre se conservan
+  durante la transición.
+- Archivos: `src/design-system/CrossfadeImage.jsx`,
+  `src/design-system/index.js`, `src/components/plants/PlantDesktop.jsx`,
+  `src/components/shared/PhotoViewerDialog.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; tests de `PhotoViewerDialog` y `plantsHelpers`
+  pasan.
+
+---
+
+### 2026-11-06 — /planta: Tab entre plantas del mismo ambiente
+
+- En `/plantas/:plantId`, **Tab** navega a la siguiente planta del mismo
+  ambiente y **Shift+Tab** a la anterior, con wrap-around. Usa la misma lista
+  que el swipe y las flechas del header (`getAmbientPlants` con
+  `excludeHarvested`), así que respeta el orden del jardín y excluye
+  cosechadas/archivadas.
+- Solo desktop. Queda inactivo en mobile, en plantas archivadas o únicas, en
+  campos de texto y con pickers/menús/dialogs abiertos.
+- Al cambiar de planta, el foco pasa al título (`data-plant-title`) para que el
+  lector de pantalla anuncie la planta nueva y el siguiente Tab siga
+  recorriendo el ambiente.
+- La lógica común de Tab (modificadores, repetición, inputs y overlays) se
+  extrajo a `useTabKeyNavigation`; `useDrawerTabNavigation` también la usa.
+- Archivos: `src/hooks/useTabKeyNavigation.js` (nuevo),
+  `src/hooks/useTabKeyNavigation.test.jsx` (nuevo),
+  `src/navigation/useDrawerTabNavigation.js`,
+  `src/pages/plants/Plant.jsx`,
+  `src/components/plants/PlantDesktop.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 223 tests pasan (18 de los hooks de Tab).
+
+---
+
+### 2026-11-06 — /plantas: foco por teclado entre plantas
+
+- En `/plantas` (tab Activas) el foco arranca en la primera planta del primer
+  ambiente. Las flechas (`←/→/↑/↓`) mueven el foco en 2D entre las plantas
+  visibles —la grilla puede envolver y cruzar ambientes— y `Enter` abre la
+  planta enfocada.
+- El movimiento usa `findClosestInDirection` (`utils/keyboard.js`): compara
+  centros de los rects, exige que el destino esté en la dirección pedida y
+  penaliza el desvío perpendicular para preferir la misma fila/columna.
+- El autofoco es programático (no dispara `:focus-visible`), así que `PlantTile`
+  y `PlantRow` aceptan `keyboardFocused` y pintan un outline propio. Se limpia
+  al hacer pointer down o al salir del grupo de plantas.
+- Se quitó el outline del título de `/plantas/:plantId` (`outline: none`); el
+  foco sigue yendo al `<h4>` por accesibilidad, pero ya no dibuja el borde.
+- Archivos: `src/pages/plants/Jardin.jsx`,
+  `src/components/plants/PlantShared.jsx`,
+  `src/components/plants/PlantDesktop.jsx`,
+  `src/utils/keyboard.js`, `src/utils/keyboard.test.js` (nuevo), `CLAUDE.md`.
+- Verificación: build limpio; 231 tests pasan (8 nuevos de navegación espacial).
+
+---
+
+### 2026-11-06 — /planta: Esc o borrar vuelven al jardín
+
+- En `/plantas/:plantId`, `Esc`, `Backspace` o `Delete` vuelven a la pantalla
+  anterior con la misma lógica que el botón atrás del AppBar: usan
+  `location.state.from` (conserva pestaña y búsqueda de `/plantas`) o caen en
+  `/plantas` si se entró por deep link. Navegan con `backNavigationState()` para
+  saltear animaciones y restaurar el scroll.
+- No se dispara si la página está detrás de un wizard (`location.pathname`
+  distinto de la planta), si hay un overlay de la propia página abierto
+  (photo viewer, selector de foto, menú de acciones) o si hay un dialog/menú
+  del DOM (incluido SweetAlert) o un campo de texto enfocado.
+- Archivos: `src/pages/plants/Plant.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 231 tests pasan.
+
+---
+
+### 2026-11-06 — /plantas: foco al llegar con Tab y al volver del detalle
+
+- **Bug:** al llegar a `/plantas` con el atajo Tab, el foco quedaba en el ítem
+  del Drawer. El autofoco del jardín lo interpretaba como "el usuario ya está
+  en otro control" y no preseleccionaba la primera planta, así que las flechas
+  tampoco funcionaban. Clickear el ítem sí andaba porque el foco terminaba en
+  `body`.
+- **Fix:** el guard del autofoco permite pisar el foco cuando
+  `document.activeElement` está dentro del Drawer (`[data-drawer-module]`).
+- **Volver del detalle:** `Esc`/borrar y el botón atrás navegan al jardín con
+  `location.state.focusPlantId`; el jardín preselecciona esa planta en vez de la
+  primera (funciona también al volver a Cosechadas/Archivo).
+- Tests nuevos: `Jardin.keyboard.test.jsx` (foco desde el Drawer, planta de
+  origen y flechas).
+- Archivos: `src/pages/plants/Jardin.jsx`, `src/pages/plants/Plant.jsx`,
+  `src/pages/plants/Jardin.keyboard.test.jsx` (nuevo), `CLAUDE.md`.
+- Verificación: build limpio; 234 tests pasan.
+
+---
+
+### 2026-11-06 — /ahorros: limpieza del dashboard y navegación por teclado
+
+- Se quitaron las cards de distribución, objetivos e insights de `/ahorros`: la
+  grilla de fondos queda debajo de los KPIs, a ancho completo.
+- Teclado en `/ahorros`: el foco arranca en el primer fondo (o en el fondo de
+  origen al volver del detalle), las flechas (`←/→/↑/↓`) mueven el foco en 2D
+  entre las cards con `findClosestInDirection` y `Enter` abre el detalle.
+- El autofoco se difiere un frame (`requestAnimationFrame`): el Layout enfoca
+  el ítem del Drawer en un efecto posterior al de la página, así que sin la
+  espera el atajo Tab dejaba el foco en el Drawer y no en el primer fondo.
+- En `/ahorros/:fundId` se quitaron las cards de objetivo e insights. Las
+  acciones Agregar/Retirar ahora usan `ActionTile` como las de `/home`
+  (`#43a047` / `#e53935`, texto blanco, sin subtexto).
+- `Esc`, `Backspace` o `Delete` (y el botón atrás del AppBar) vuelven a
+  `/ahorros` con la lógica de `state.from` + `backNavigationState()`; el foco se
+  restaura en el fondo desde el que se entró (`focusFundId`).
+- El gráfico de evolución del fondo arranca con el saldo de apertura del mes
+  (antes del primer movimiento): si el fondo venía de $0, la serie sube desde 0
+  en vez de empezar en el primer depósito y parecer que sólo bajó.
+- Archivos: `src/components/savings/SavingsDesktop.jsx`,
+  `src/components/savings/FundsGrid.jsx`, `src/components/savings/FundCard.jsx`,
+  `src/components/savings/FundHistoryDesktop.jsx`,
+  `src/pages/savings/Savings.jsx`, `src/pages/savings/FundHistory.jsx`,
+  `CLAUDE.md`.
+- Verificación: build limpio; 234 tests pasan.
+
+---
+
+### 2026-11-06 — Gráficos de ahorro y teclado en fondos/tarjetas
+
+- Gráfico del fondo: se ocultaron los labels del eje X (la fecha queda en el
+  tooltip, como en `/planta`) para que el gráfico no cambie de aspecto según la
+  cantidad de movimientos del mes. El eje Y usa `formatAxisAmount` (`$10k`,
+  `$20k`) en vez de `$10.0k`.
+- `/ahorros/:fundId`: la ruta declara `drawerTab: true`; en desktop Tab y
+  Shift+Tab recorren los módulos del Drawer, igual que en la pantalla madre.
+- `/tarjetas` (desktop): la primera tarjeta queda enfocada, `↑`/`↓` recorren
+  las tarjetas y `Enter` abre el detalle. El autofoco usa el mismo
+  `requestAnimationFrame` que fondos para ganarle al foco del Drawer.
+- `/finanzas/tarjetas/:cardId`: Tab y Shift+Tab cambian entre tarjetas con
+  wrap-around conservando mes/año; Esc, Backspace o Delete vuelven a
+  `/tarjetas` (o a `state.from`) y dejan enfocada la tarjeta desde la que se
+  vuelve (`focusCardId`). El foco de la card se dibuja como borde interior
+  (`inset box-shadow`): el outline/anillo externo quedaba recortado por el
+  contenedor con scroll y se veía como un objeto del color del fondo tapando
+  el lado izquierdo. El contenedor además tiene un pequeño padding izquierdo
+  para que el anillo de la tarjeta seleccionada tampoco se recorte.
+- Archivos: `src/components/savings/FundEvolutionChart.jsx`,
+  `src/navigation/routes.js`, `src/navigation/useDrawerTabNavigation.js`,
+  `src/components/finances/TarjetasListView.jsx`,
+  `src/components/finances/TarjetaVisualCard.jsx`,
+  `src/components/finances/CreditCardsDesktop.jsx`,
+  `src/pages/finances/CreditCardDetail.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 234 tests pasan.
+
+---
+
+### 2026-11-13 — /planta desktop: chip de desplazamiento del día seleccionado
+
+- El header de **DÍA SELECCIONADO** ahora muestra, al lado de la fecha, un chip
+  con la distancia respecto de hoy: `-23d (3s)` para 23 días atrás (3 semanas)
+  o `+5d` para 5 días adelante. Responde a "cuántos días nos desplazamos de
+  hoy" y se actualiza al navegar con flechas, el WeekStrip o el gráfico.
+- El signo negativo/positivo y el color distinguen pasado (info) y futuro
+  (warning); el tooltip aclara el dato (`23 días antes de hoy · 3 semanas`).
+  En el día actual no se muestra el chip porque el título ya dice `Hoy`.
+- `CardHeader` acepta `titleAccessory` para colocar el chip junto al título sin
+  anidar un `div` dentro del `Typography`.
+- Archivos: `src/components/plants/PlantDesktop.jsx`,
+  `src/design-system/DashboardCard.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 272 tests pasan.
+
+---
+
+### 2026-11-13 — /planta desktop: valores de mediciones centrados
+
+- En las cards de mediciones, la etiqueta queda arriba y el bloque del valor se
+  centra en el alto restante. En pH se centra el par valor/tachado; en EC, PPM
+  y Temp el valor simple queda centrado aunque el alto de la fila lo marque la
+  card de pH.
+- Archivo: `src/components/plants/PlantDesktop.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 272 tests pasan.
+
+---
+
+### 2026-11-13 — /planta desktop: etapas futuras con datos en el stepper
+
+- Si una etapa posterior al día seleccionado ya tiene fecha registrada, el
+  stepper ahora muestra su fecha de inicio y una cuenta regresiva en negativo:
+  con el 2/10 seleccionado y Floración iniciando el 9/10 se lee `9/10/26 -7d`.
+  El bloque queda en gris deshabilitado, pero visible.
+- La etapa activa conserva los días transcurridos y `(Sx)`; las terminadas, la
+  duración total. Así el stepper alterna entre "cuántos días llevamos de" y
+  "cuántos días faltan para" según la fecha seleccionada.
+- Las cuentas regresivas también muestran las semanas restantes cuando hay al
+  menos una completa: `-42d (6s)`, `-56d (8s)`. En las etapas futuras ese
+  `(Ns)` es tiempo restante, por eso va en minúscula y en gris junto al resto
+  del bloque deshabilitado.
+- El `aria-label` de cada barra futura anuncia la cuenta regresiva
+  (`Faltan 7 días para Floracion`) o que la etapa no tiene datos.
+- Archivo: `src/components/plants/PlantDesktop.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 272 tests pasan.
+
+---
+
+### 2026-11-13 — /planta: Shift + ↓ salta a la etapa anterior
+
+- En `/plantas/:plantId`, `Shift + ↓` navega al **último día de la etapa
+  anterior** a la fecha seleccionada. Con el 21/10 en Floración salta al
+  8/10 (último día de Vegetativo); repetir el atajo sigue bajando etapa por
+  etapa. En la primera etapa o antes del nacimiento no mueve la fecha.
+- La lógica se extrajo a `getPreviousStageLastDay(plant, day)`, que ordena los
+  inicios de etapa registrados y devuelve el día previo al inicio de la etapa
+  actual. El atajo respeta las mismas guardas que `←`/`→` (wizards, inputs,
+  menús y visores).
+- Archivos: `src/pages/plants/Plant.jsx`,
+  `src/components/plants/plantsHelpers.jsx`,
+  `src/components/plants/plantsHelpers.test.js`, `CLAUDE.md`.
+- Verificación: build limpio; 278 tests pasan.
+
+---
+
+### 2026-11-13 — /planta: saltos de etapa al último día y H para hoy
+
+- La navegación por etapas quedó simétrica y siempre aterriza en el **último
+  día** de una etapa: `Shift + ↓` va al último día de la etapa anterior y
+  `Shift + ↑` al último día de la etapa siguiente (o de la actual si todavía
+  no terminó).
+- La etapa en curso se considera terminada hoy: si estás a mitad de Vegetativo
+  y todavía no hay fecha de Floración, `Shift + ↑` lleva a hoy. En plantas
+  archivadas no se agrega hoy como fin de etapa.
+- `H` reemplaza al viejo `Shift + ↑` para volver al día de referencia: hoy en
+  plantas activas y el día de cosecha en archivadas. El tooltip del chip de
+  desplazamiento recuerda el atajo.
+- `getNextStageLastDay(plant, day, now)` centraliza el salto hacia adelante;
+  antes del nacimiento lleva al fin de Germinación y en el último día de la
+  etapa actual no mueve la fecha. Comparte con `getPreviousStageLastDay` la
+  lista ordenada de inicios de etapa.
+- Archivos: `src/pages/plants/Plant.jsx`,
+  `src/components/plants/plantsHelpers.jsx`,
+  `src/components/plants/plantsHelpers.test.js`,
+  `src/components/plants/PlantEvolutionChart.jsx`, `CLAUDE.md`.
+- Verificación: build limpio; 286 tests pasan.
 
 ---
 

@@ -5,47 +5,60 @@ import {
 } from '@mui/material';
 import { motion, useMotionValue, animate } from 'framer-motion';
 import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { useFinanceYears } from '../../hooks/useFinanceYears';
 import { formatAmount, getMonthName } from '../../utils';
+import { getMonthTotals, getCategoryTotals } from '../../domain/finances/aggregate';
 import { AnimatedGroup, AnimatedItem } from '../../design-system';
 import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
+import { CAROUSEL_SPRING } from '../../design-system/motionTokens';
 import { useCarouselWidth } from '../../hooks/useCarouselWidth';
 import MonthNav from '../../components/shared/MonthNav';
 import FinancesMonthSummary from '../../components/finances/FinancesMonthSummary';
 import FinancesTransactionsList from '../../components/finances/FinancesTransactionsList';
 import FinancesDesktop from '../../components/finances/FinancesDesktop';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
+import { useMonthYear } from '../../hooks/useMonthYear';
 
 const calcMonthlyData = (financesNode, dataType, year, month, dollarRateVenta) => {
   const monthData = financesNode?.[dataType]?.[year]?.months?.[month];
   if (!monthData) return null;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const categoryData = {};
+
+  const options = { fallbackRate: dollarRateVenta };
   if (monthData.data && Array.isArray(monthData.data)) {
-    monthData.data.forEach((tx) => {
-      const c = tx.category || 'Sin categoria';
-      if (!categoryData[c]) categoryData[c] = { total: 0, percentage: 0, subcategories: {} };
-      let isFuture = false;
-      if (tx.date) {
-        let txDate;
-        if (typeof tx.date === 'string' && tx.date.includes('/')) { const [d, m, y] = tx.date.split('/').map(Number); txDate = new Date(y, m - 1, d); }
-        else { txDate = new Date(tx.date); }
-        if (!isNaN(txDate.getTime()) && txDate > today) isFuture = true;
-      }
-      if (!tx.hiddenFromList && !isFuture && !tx.excludeFromTotal) {
-        const eff = (tx.amount || 0) - (tx.refundAmount || 0);
-        categoryData[c].total += eff;
-        if (tx.subcategory) categoryData[c].subcategories[tx.subcategory] = (categoryData[c].subcategories[tx.subcategory] || 0) + eff;
-      }
-    });
-    const total = Object.values(categoryData).reduce((s, c) => s + c.total, 0);
-    Object.keys(categoryData).forEach((c) => { categoryData[c].percentage = total > 0 ? (categoryData[c].total / total) * 100 : 0; });
-    return { ...monthData, formattedTotal: formatAmount(total), formattedTotalUSD: formatAmount(total / (dollarRateVenta || 1)), categoryData, sortedCategories: Object.entries(categoryData).sort((a, b) => b[1].total - a[1].total) };
+    const totals = getMonthTotals(monthData, options);
+    const { categoryData, sorted } = getCategoryTotals(monthData, options);
+    return {
+      ...monthData,
+      total: totals.ars,
+      totalUSD: totals.usd,
+      formattedTotal: formatAmount(totals.ars),
+      formattedTotalUSD: formatAmount(totals.usd, true),
+      categoryData,
+      sortedCategories: sorted,
+    };
   }
+
+  // Compatibilidad con nodos viejos que ya venían agregados.
   if (monthData.categories) {
     const total = monthData.total || 0;
-    Object.entries(monthData.categories).forEach(([c, d]) => { categoryData[c] = { total: d.total, percentage: total > 0 ? (d.total / total) * 100 : 0, subcategories: { ...d.subcategories } }; });
-    return { ...monthData, formattedTotal: formatAmount(total), formattedTotalUSD: formatAmount(total / (dollarRateVenta || 1)), categoryData, sortedCategories: Object.entries(categoryData).sort((a, b) => b[1].total - a[1].total) };
+    const categoryData = {};
+    Object.entries(monthData.categories).forEach(([c, d]) => {
+      categoryData[c] = {
+        total: d.total,
+        percentage: total > 0 ? (d.total / total) * 100 : 0,
+        subcategories: { ...d.subcategories },
+      };
+    });
+    return {
+      ...monthData,
+      formattedTotal: formatAmount(total),
+      formattedTotalUSD: formatAmount(monthData.totalUSD ?? total / (dollarRateVenta || 1), true),
+      categoryData,
+      sortedCategories: Object.entries(categoryData).sort((a, b) => b[1].total - a[1].total),
+    };
   }
+
   return null;
 };
 
@@ -65,36 +78,43 @@ const Panel = ({ monthlyData, monthlyTrendsData, userData, dataType, selectedYea
 );
 
 export const FinancesPage = ({ dataType, title }) => {
-  const { userData, dollarRate } = useStore();
+  const userData = useUserDataSlices('finances', 'savings');
+  const dollarRate = useStore((s) => s.dollarRate);
   const isDesktop = useIsDesktop();
 
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const {
+    month: selectedMonth,
+    year: selectedYear,
+    setMonth: setSelectedMonth,
+    setYear: setSelectedYear,
+    setMonthYear,
+  } = useMonthYear();
 
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
   const isDragging = useRef(false);
   const animatingRef = useRef(false);
 
-  const { containerRef, width: panelW, widthRef: panelWRef } = useCarouselWidth();
+  const { containerRef, width: panelW } = useCarouselWidth();
   const panX = useMotionValue(-panelW);
-  useLayoutEffect(() => { panX.set(-panelW); }, [panelW, panX]);
+  // Al cambiar el mes/año, los paneles se reordenan. Saltamos al centro
+  // recién cuando React ya commiteó el nuevo mes, antes de pintar: así nunca
+  // se ve el panel del mes anterior durante un frame.
+  useLayoutEffect(() => { panX.jump(-panelW); }, [panelW, panX, selectedMonth, selectedYear]);
 
   const [monthlyTrendsData, setMonthlyTrendsData] = useState({ months: [], expenses: [], incomes: [], balance: [] });
   useEffect(() => {
     if (!userData?.finances) return;
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const sumV = (entries) => entries
-      .filter((t) => {
-        if (t.date) { let txD; if (typeof t.date === 'string' && t.date.includes('/')) { const [d, m, y] = t.date.split('/').map(Number); txD = new Date(y, m - 1, d); } else txD = new Date(t.date); if (!isNaN(txD.getTime()) && txD > today) return false; }
-        return !t.hiddenFromList && !t.excludeFromTotal;
-      })
-      .reduce((s, t) => s + ((t.amount || 0) - (t.refundAmount || 0)), 0);
+    const sumMonth = (monthData) => (
+      monthData?.data && Array.isArray(monthData.data)
+        ? getMonthTotals(monthData, { fallbackRate: dollarRate?.venta }).ars
+        : monthData?.total || 0
+    );
     const exp = Array(12).fill(0), inc = Array(12).fill(0);
-    if (userData.finances.expenses?.[selectedYear]?.months) Object.keys(userData.finances.expenses[selectedYear].months).forEach((m) => { const md = userData.finances.expenses[selectedYear].months[m]; exp[parseInt(m, 10) - 1] = md.data && Array.isArray(md.data) ? sumV(md.data) : md.total || 0; });
-    if (userData.finances.incomes?.[selectedYear]?.months) Object.keys(userData.finances.incomes[selectedYear].months).forEach((m) => { const md = userData.finances.incomes[selectedYear].months[m]; inc[parseInt(m, 10) - 1] = md.data && Array.isArray(md.data) ? sumV(md.data.filter((t) => !t.hiddenFromList)) : md.total || 0; });
+    if (userData.finances.expenses?.[selectedYear]?.months) Object.keys(userData.finances.expenses[selectedYear].months).forEach((m) => { exp[parseInt(m, 10) - 1] = sumMonth(userData.finances.expenses[selectedYear].months[m]); });
+    if (userData.finances.incomes?.[selectedYear]?.months) Object.keys(userData.finances.incomes[selectedYear].months).forEach((m) => { inc[parseInt(m, 10) - 1] = sumMonth(userData.finances.incomes[selectedYear].months[m]); });
     setMonthlyTrendsData({ months: Array.from({ length: 12 }, (_, i) => getMonthName(i + 1).substring(0, 3)), expenses: exp, incomes: inc, balance: inc.map((v, i) => v - exp[i]) });
-  }, [userData, selectedYear]);
+  }, [userData, selectedYear, dollarRate]);
 
   const cur = useMemo(() => userData ? calcMonthlyData(userData.finances, dataType, selectedYear, selectedMonth, dollarRate?.venta) : null, [userData, dataType, selectedYear, selectedMonth, dollarRate]);
   const pM = selectedMonth === 1 ? 12 : selectedMonth - 1;
@@ -103,8 +123,11 @@ export const FinancesPage = ({ dataType, title }) => {
   const nY = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
   const prevMD = useMemo(() => userData ? calcMonthlyData(userData.finances, dataType, pY, pM, dollarRate?.venta) : null, [userData, dataType, pY, pM, dollarRate]);
   const nextMD = useMemo(() => userData ? calcMonthlyData(userData.finances, dataType, nY, nM, dollarRate?.venta) : null, [userData, dataType, nY, nM, dollarRate]);
+  const financeLoaded = useFinanceYears(selectedYear);
+  // Prefetch de los vecinos del carrusel; no bloquea el panel actual.
+  useFinanceYears(pY, nY);
 
-  if (!userData || !userData.finances || !userData.savings) {
+  if (!userData || !userData.finances || !userData.savings || !financeLoaded) {
     return <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}><CircularProgress /></Box>;
   }
 
@@ -113,40 +136,29 @@ export const FinancesPage = ({ dataType, title }) => {
   const nxtY = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
   const dNext = nxtY > today.getFullYear() || (nxtY === today.getFullYear() && nxtM > today.getMonth() + 1);
 
+  // Los controles de período actualizan el mes en el mismo frame. El swipe
+  // conserva su animación, pero tocar la tira de meses no espera al carrusel.
   const handleMonthChange = (m) => {
-    // En desktop no usamos el carrusel: el mes cambia directo.
-    if (isDesktop) { setSelectedMonth(m); return; }
-    if (animatingRef.current) { setSelectedMonth(m); return; }
-    const dir = m > selectedMonth ? 1 : -1;
-    const target = dir > 0 ? -panelWRef.current * 2 : 0;
-    animatingRef.current = true;
-    animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
-      panX.jump(-panelWRef.current);
-      animatingRef.current = false;
-      setSelectedMonth(m);
-    });
+    setSelectedMonth(m);
   };
 
   const handleYearChange = (y) => {
-    if (isDesktop) { setSelectedYear(y); return; }
-    if (animatingRef.current) { setSelectedYear(y); return; }
-    const dir = y > selectedYear ? 1 : -1;
-    const target = dir > 0 ? -panelWRef.current * 2 : 0;
-    animatingRef.current = true;
-    animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
-      panX.jump(-panelWRef.current);
-      animatingRef.current = false;
-      setSelectedYear(y);
-    });
+    setSelectedYear(y);
+  };
+
+  // Salto directo desde el selector de mes: cambia año y mes sin animar
+  // el carrusel paso a paso.
+  const handleJump = (m, y) => {
+    setMonthYear(m, y);
   };
 
   const doPrev = () => {
-    if (selectedMonth === 1) { setSelectedMonth(12); setSelectedYear(selectedYear - 1); }
+    if (selectedMonth === 1) setMonthYear(12, selectedYear - 1);
     else setSelectedMonth(selectedMonth - 1);
   };
   const doNext = () => {
     if (dNext) return;
-    if (selectedMonth === 12) { setSelectedMonth(1); setSelectedYear(selectedYear + 1); }
+    if (selectedMonth === 12) setMonthYear(1, selectedYear + 1);
     else setSelectedMonth(selectedMonth + 1);
   };
 
@@ -172,34 +184,33 @@ export const FinancesPage = ({ dataType, title }) => {
     isDragging.current = false;
     const offset = panX.get() + panelW;
     const threshold = panelW * 0.3;
-    if (offset < -threshold) {
+    if (offset < -threshold && !dNext) {
       animatingRef.current = true;
       const target = -panelW * 2;
-      animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
+      animate(panX, target, CAROUSEL_SPRING).then(() => {
         animatingRef.current = false;
-        panX.jump(-panelW);
         doNext();
       });
     } else if (offset > threshold) {
       animatingRef.current = true;
       const target = 0;
-      animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
+      animate(panX, target, CAROUSEL_SPRING).then(() => {
         animatingRef.current = false;
-        panX.jump(-panelW);
         doPrev();
       });
     } else {
-      animate(panX, -panelW, { type: 'spring', stiffness: 300, damping: 30 });
+      animate(panX, -panelW, CAROUSEL_SPRING);
     }
   };
 
   return (
-    <Box sx={{ minHeight: '100vh', pb: 12 }}
+    <Box
+      sx={{ minHeight: { xs: '100vh', lg: 0 }, pb: { xs: 2, lg: 0 } }}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
     >
-      <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={dNext} />
+      <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} onJump={handleJump} disabledNext={dNext} animateLabel />
 
       {isDesktop ? (
         <FinancesDesktop
@@ -215,13 +226,21 @@ export const FinancesPage = ({ dataType, title }) => {
       ) : (
         <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
           <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
-            <Box sx={{ minWidth: panelW }}>
+            <Box
+              sx={{ minWidth: panelW, contentVisibility: 'auto', containIntrinsicSize: '1px 560px' }}
+              aria-hidden="true"
+              inert=""
+            >
               <Panel monthlyData={prevMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={pY} selectedMonth={pM} dollarRate={dollarRate} />
             </Box>
             <Box sx={{ minWidth: panelW }}>
               <Panel monthlyData={cur} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={selectedYear} selectedMonth={selectedMonth} dollarRate={dollarRate} />
             </Box>
-            <Box sx={{ minWidth: panelW }}>
+            <Box
+              sx={{ minWidth: panelW, contentVisibility: 'auto', containIntrinsicSize: '1px 560px' }}
+              aria-hidden="true"
+              inert=""
+            >
               <Panel monthlyData={nextMD} monthlyTrendsData={monthlyTrendsData} userData={userData} dataType={dataType} selectedYear={nY} selectedMonth={nM} dollarRate={dollarRate} />
             </Box>
           </motion.div>

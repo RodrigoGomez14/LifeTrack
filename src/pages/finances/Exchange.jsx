@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -7,10 +7,7 @@ import {
   Button,
   TextField,
   Grid,
-  Card,
-  CardContent,
   Chip,
-  Fade,
   ToggleButton,
   ToggleButtonGroup,
   Snackbar,
@@ -21,18 +18,18 @@ import { useTheme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import BackspaceIcon from '@mui/icons-material/BackspaceOutlined';
-import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
-import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
 
 import { useStore } from '../../store';
-import { addExchange } from '../../services/exchanges';
-import { updateSavingsWithHistory } from '../../services/savings';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addExchangeWithSavings } from '../../services/exchanges';
 import { formatAmount, getDate } from '../../utils';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
+import { AnimatedGroup, AnimatedItem, AnimatedStep, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat, ReviewInfoList, ReviewInfoRow, ReviewDateRow } from '../../design-system';
 
 // ── Helpers a nivel módulo ──────────────────────────────────────────────────
 
@@ -64,7 +61,8 @@ const TOTAL_STEPS = 3;
 const Exchange = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const { userData, dollarRate } = useStore();
+  const userData = useUserDataSlices('savings');
+  const dollarRate = useStore((s) => s.dollarRate);
 
   // Wizard state
   const [step, setStep] = useState(1);
@@ -105,6 +103,18 @@ const Exchange = () => {
   const canStep1 = parsedUSD > 0;
   const canStep2 = parsedRate > 0;
 
+  const { handleKeyPress } = useNumericKeypad({
+    value: amountUSD,
+    onChange: setAmountUSD,
+    active: step === 1,
+  });
+
+  const { handleKeyPress: handleRateKeyPress } = useNumericKeypad({
+    value: exRate,
+    onChange: setExRate,
+    active: step === 2,
+  });
+
   const handleOperationChange = (e, v) => {
     if (!v) return;
     setOperation(v);
@@ -113,19 +123,7 @@ const Exchange = () => {
     setError('');
   };
 
-  // ── Teclado numérico + paste ──────────────────────────────────────────────
-  const handleKeyPress = useCallback((key) => {
-    if (key === 'backspace') { setAmountUSD((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (amountUSD.includes(',')) return;
-      if (!amountUSD) { setAmountUSD('0,'); return; }
-      setAmountUSD(amountUSD + ','); return;
-    }
-    if (amountUSD === '0' && key !== ',') { setAmountUSD(key); return; }
-    if (amountUSD.includes(',')) { const decimals = amountUSD.split(',')[1]; if (decimals.length >= 2) return; }
-    setAmountUSD(amountUSD + key);
-  }, [amountUSD]);
-
+  // ── Paste ────────────────────────────────────────────────────────────────
   const handleAmountPaste = (raw) => {
     const cleaned = raw.replace(/[^\d,.]/g, '');
     const normalized = cleaned.replace(/\./g, '').replace(',', '.');
@@ -135,18 +133,6 @@ const Exchange = () => {
     const intClean = int.replace(/^0+/, '') || '0';
     setAmountUSD(dec ? `${intClean},${dec}` : intClean);
   };
-
-  const handleRateKeyPress = useCallback((key) => {
-    if (key === 'backspace') { setExRate((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (exRate.includes(',')) return;
-      if (!exRate) { setExRate('0,'); return; }
-      setExRate(exRate + ','); return;
-    }
-    if (exRate === '0' && key !== ',') { setExRate(key); return; }
-    if (exRate.includes(',')) { const decimals = exRate.split(',')[1]; if (decimals.length >= 2) return; }
-    setExRate(exRate + key);
-  }, [exRate]);
 
   const handleRatePaste = (raw) => {
     const cleaned = raw.replace(/[^\d,.]/g, '');
@@ -173,21 +159,18 @@ const Exchange = () => {
       const ars = amountARS;
       const rate = parsedRate;
 
-      addExchange({
-        operationType: operation,
-        amountARS: ars,
-        amountUSD: usd,
-        rate,
-        date: transactionDate,
-      });
-
-      updateSavingsWithHistory({
-        currency: 'USD', amount: isCompra ? usd : -usd,
-        currentBalance: currentUSD, operationType: operation, amount_ars: ars,
-      });
-      updateSavingsWithHistory({
-        currency: 'ARS', amount: isCompra ? -ars : ars,
-        currentBalance: currentARS,
+      await addExchangeWithSavings({
+        exchange: {
+          operationType: operation,
+          amountARS: ars,
+          amountUSD: usd,
+          rate,
+          date: transactionDate,
+        },
+        arsDelta: isCompra ? -ars : ars,
+        usdDelta: isCompra ? usd : -usd,
+        currentARS,
+        currentUSD,
       });
 
       setSavedSnapshot({
@@ -247,10 +230,11 @@ const Exchange = () => {
     const displayText = parsedUSD > 0 ? formatUSD(parsedUSD) : 'USD 0';
 
     return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
         {renderHeader(false, 'Exchange')}
         {renderProgressDots(1)}
 
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
         {/* Type toggle */}
         <AnimatedItem>
@@ -261,8 +245,8 @@ const Exchange = () => {
               '& .MuiToggleButton-root.Mui-selected[value="Compra"]': { bgcolor: theme.palette.info.main, color: 'white', '&:hover': { bgcolor: theme.palette.info.dark } },
               '& .MuiToggleButton-root.Mui-selected[value="Venta"]': { bgcolor: theme.palette.warning.main, color: 'white', '&:hover': { bgcolor: theme.palette.warning.dark } },
             }}>
-            <ToggleButton value="Compra">Comprar USD</ToggleButton>
-            <ToggleButton value="Venta">Vender USD</ToggleButton>
+            <ToggleButton value="Compra" data-wizard-list-item="">Comprar USD</ToggleButton>
+            <ToggleButton value="Venta" data-wizard-list-item="">Vender USD</ToggleButton>
           </ToggleButtonGroup>
         </Box>
         </AnimatedItem>
@@ -286,7 +270,7 @@ const Exchange = () => {
             {['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'].map((key) => (
               <Grid item xs={4} key={key}>
                 <Button fullWidth onClick={() => handleKeyPress(key)}
-                  sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.06) } }}>
+                  sx={{ height: 'clamp(48px, 7.2vh, 72px)', py: 0, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.06) } }}>
                   {key === 'backspace' ? <BackspaceIcon /> : key}
                 </Button>
               </Grid>
@@ -304,22 +288,23 @@ const Exchange = () => {
         </Box>
         </AnimatedItem>
 
-        <AnimatedItem>
-        <Box sx={{ px: 3, pb: 3 }}>
+        </AnimatedGroup>
+        </Box>
+
+        <Box sx={{ px: 3, pb: 3, pt: 1, flexShrink: 0 }}>
           {renderActionButton('Siguiente →', goNext, !canStep1)}
         </Box>
-        </AnimatedItem>
-        </AnimatedGroup>
       </Box>
     );
   };
 
   // ── STEP 2: Tasa de cambio ────────────────────────────────────────────────
   const renderStep2 = () => (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       {renderHeader(true, 'Tasa de cambio')}
         {renderProgressDots(2)}
 
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
         {/* Rate display */}
         <AnimatedItem sx={{ flex: 1, display: 'flex' }}>
@@ -348,7 +333,7 @@ const Exchange = () => {
             {['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'].map((key) => (
               <Grid item xs={4} key={key}>
                 <Button fullWidth onClick={() => handleRateKeyPress(key)}
-                  sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.06) } }}>
+                  sx={{ height: 'clamp(48px, 7.2vh, 72px)', py: 0, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.text.primary, 0.06) } }}>
                   {key === 'backspace' ? <BackspaceIcon /> : key}
                 </Button>
               </Grid>
@@ -366,12 +351,12 @@ const Exchange = () => {
         </Box>
         </AnimatedItem>
 
-        <AnimatedItem>
-        <Box sx={{ px: 3, pb: 3 }}>
+        </AnimatedGroup>
+        </Box>
+
+        <Box sx={{ px: 3, pb: 3, pt: 1, flexShrink: 0 }}>
           {renderActionButton('Revisar', goNext, !canStep2)}
         </Box>
-        </AnimatedItem>
-        </AnimatedGroup>
     </Box>
   );
 
@@ -384,104 +369,70 @@ const Exchange = () => {
         {renderProgressDots(3)}
 
         <Box sx={{ flex: 1, px: 3, overflowY: 'auto' }}>
-          <Typography variant="h6" sx={{ fontWeight: 700, mb: 0.5 }}>Revisar</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>Confirmá los datos antes de guardar.</Typography>
+          <ReviewHeader />
 
-          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-          {/* Card principal de operación */}
-          <AnimatedItem><Card elevation={0} sx={{ bgcolor: alpha(typeColor, 0.05), border: `1px solid ${alpha(typeColor, 0.2)}`, borderRadius: 3, mb: 0, textAlign: 'center' }}>
-            <CardContent sx={{ p: 2.5 }}>
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 1.5 }}>
-                <Box sx={{ textAlign: 'center' }}>
-                  <Typography variant="caption" color="text.secondary">{isCompra ? 'Pagás' : 'Recibís'}</Typography>
-                  <Typography variant="h6" sx={{ fontWeight: 700, color: isCompra ? 'error.main' : 'success.main' }}>
-                    {formatARS(amountARS)}
-                  </Typography>
-                </Box>
-                <CompareArrowsIcon sx={{ color: 'text.disabled' }} />
-                <Box sx={{ textAlign: 'center' }}>
-                  <Typography variant="caption" color="text.secondary">{isCompra ? 'Recibís' : 'Pagás'}</Typography>
-                  <Typography variant="h6" sx={{ fontWeight: 700, color: isCompra ? 'success.main' : 'error.main' }}>
-                    {formatUSD(parsedUSD)}
-                  </Typography>
-                </Box>
-              </Box>
-            </CardContent>
-          </Card></AnimatedItem>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, mt: 2 }}>
+            <AnimatedItem>
+              <ReviewSection label="OPERACIÓN">
+                <ReviewStatGrid>
+                  <ReviewStat
+                    label={isCompra ? 'Pagás' : 'Recibís'}
+                    value={formatARS(amountARS)}
+                    color={isCompra ? 'error' : 'success'}
+                  />
+                  <ReviewStat
+                    label={isCompra ? 'Recibís' : 'Pagás'}
+                    value={formatUSD(parsedUSD)}
+                    color={isCompra ? 'success' : 'error'}
+                  />
+                </ReviewStatGrid>
+              </ReviewSection>
+            </AnimatedItem>
 
-          {/* Datos de la operación */}
-          <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 3, overflow: 'hidden', mb: 0 }}>
-            <Box sx={{ p: 2.5 }}>
-              {/* Tasa */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1, borderBottom: `1px solid ${theme.palette.divider}`, alignItems: 'center', gap: 1 }}>
-                <Typography variant="body2" color="text.secondary">Tasa</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 500, textAlign: 'right' }}>{formatARS(parsedRate)}</Typography>
-              </Box>
-
-              {/* Fecha (editable) */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1, gap: 1 }}>
-                <Typography variant="body2" color="text.secondary">Fecha</Typography>
-                <Box sx={{ maxWidth: 160 }}>
+            <AnimatedItem>
+              <ReviewSection label="FECHA">
+                <ReviewDateRow>
                   <DatePicker
                     value={customDate ? toDate(customDate) : new Date()}
                     onChange={(date) => setCustomDate(date ? fromDate(date) : null)}
                     slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
                   />
-                </Box>
-              </Box>
-            </Box>
-          </Card></AnimatedItem>
+                </ReviewDateRow>
+              </ReviewSection>
+            </AnimatedItem>
 
-          {/* Balance insuficiente warning */}
-          {!hasBalance && (
-            <Typography variant="body2" sx={{ color: 'error.main', fontWeight: 600, textAlign: 'center', mb: 2 }}>
-              {isCompra ? 'No tenés suficientes ARS para esta compra' : 'No tenés suficientes USD para esta venta'}
-            </Typography>
-          )}
+            <AnimatedItem>
+              <ReviewSection label="DETALLE">
+                <ReviewInfoList>
+                  <ReviewInfoRow label="Tasa" value={formatARS(parsedRate)} />
+                </ReviewInfoList>
+              </ReviewSection>
+            </AnimatedItem>
 
-          {/* Ahorros ARS */}
-          <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${alpha(arsColor, 0.2)}`, borderRadius: 3, overflow: 'hidden', bgcolor: alpha(arsColor, 0.04), mb: 0 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2.5, pt: 2.5, pb: 1 }}>
-              <MonetizationOnIcon sx={{ fontSize: 16, color: arsColor }} />
-              <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary' }}>ARS</Typography>
-            </Box>
-            <Box sx={{ px: 2.5, pb: 1.5, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">Ahorros actuales</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}>{formatAmount(currentARS)}</Typography>
-              <Box sx={{ display: 'inline-block', bgcolor: alpha(arsColor, 0.1), borderRadius: 2, px: 1.5, py: 0.25, mt: 0.75 }}>
-                <Typography variant="caption" sx={{ color: arsColor, fontWeight: 600 }}>
-                  {isCompra ? `− ${formatAmount(amountARS)}` : `+ ${formatAmount(amountARS)}`}
-                </Typography>
-              </Box>
-            </Box>
-            <Box sx={{ borderTop: `1px solid ${alpha(arsColor, 0.1)}`, mx: 2.5 }} />
-            <Box sx={{ px: 2.5, py: 2.5, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">Nuevos ahorros ARS</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25, color: arsColor }}>{formatAmount(afterARS)}</Typography>
-            </Box>
-          </Card></AnimatedItem>
+            <AnimatedItem>
+              <ReviewSection label="IMPACTO">
+                <ReviewStatGrid>
+                  <ReviewStat
+                    label="Ahorros ARS"
+                    value={formatAmount(afterARS)}
+                    sub={`antes ${formatAmount(currentARS)} · ${isCompra ? `− ${formatAmount(amountARS)}` : `+ ${formatAmount(amountARS)}`}`}
+                    color={arsColor}
+                  />
+                  <ReviewStat
+                    label="Ahorros USD"
+                    value={formatAmount(afterUSD, true)}
+                    sub={`antes ${formatAmount(currentUSD, true)} · ${isCompra ? `+ ${formatAmount(parsedUSD, true)}` : `− ${formatAmount(parsedUSD, true)}`}`}
+                    color={usdColor}
+                  />
+                </ReviewStatGrid>
+              </ReviewSection>
+            </AnimatedItem>
 
-          {/* Ahorros USD */}
-          <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${alpha(usdColor, 0.2)}`, borderRadius: 3, overflow: 'hidden', bgcolor: alpha(usdColor, 0.04) }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2.5, pt: 2.5, pb: 1 }}>
-              <AttachMoneyIcon sx={{ fontSize: 16, color: usdColor }} />
-              <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary' }}>USD</Typography>
-            </Box>
-            <Box sx={{ px: 2.5, pb: 1.5, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">Ahorros actuales</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}>{formatAmount(currentUSD, true)}</Typography>
-              <Box sx={{ display: 'inline-block', bgcolor: alpha(usdColor, 0.1), borderRadius: 2, px: 1.5, py: 0.25, mt: 0.75 }}>
-                <Typography variant="caption" sx={{ color: usdColor, fontWeight: 600 }}>
-                  {isCompra ? `+ ${formatAmount(parsedUSD, true)}` : `− ${formatAmount(parsedUSD, true)}`}
-                </Typography>
-              </Box>
-            </Box>
-            <Box sx={{ borderTop: `1px solid ${alpha(usdColor, 0.1)}`, mx: 2.5 }} />
-            <Box sx={{ px: 2.5, py: 2.5, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">Nuevos ahorros USD</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25, color: usdColor }}>{formatAmount(afterUSD, true)}</Typography>
-            </Box>
-          </Card></AnimatedItem>
+            {!hasBalance && (
+              <Typography variant="body2" sx={{ color: 'error.main', fontWeight: 600, textAlign: 'center' }}>
+                {isCompra ? 'No tenés suficientes ARS para esta compra' : 'No tenés suficientes USD para esta venta'}
+              </Typography>
+            )}
           </AnimatedGroup>
         </Box>
 
@@ -531,20 +482,22 @@ const Exchange = () => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
-      <Fade in key={step} timeout={250}>
-        <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {step === 1 && renderStep1()}
-          {step === 2 && renderStep2()}
-          {step === 3 && renderStep3()}
-          {step === 4 && renderSuccess()}
-        </Box>
-      </Fade>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 1 ? goBack : undefined} onClose={handleClose} onEnter={() => {
+      if (step === 1 && canStep1) goNext();
+      else if (step === 2 && canStep2) goNext();
+      else if (step === 3) handleSubmit();
+    }}>
+      <AnimatedStep step={step} sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {step === 1 && renderStep1()}
+        {step === 2 && renderStep2()}
+        {step === 3 && renderStep3()}
+        {step === 4 && renderSuccess()}
+      </AnimatedStep>
 
       <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" variant="filled" onClose={() => setError('')} sx={{ width: '100%', borderRadius: 2 }}>{error}</Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

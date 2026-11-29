@@ -2,8 +2,9 @@ import React, { useMemo } from 'react';
 import { Box, Typography, alpha } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import Chart from 'react-apexcharts';
-import { formatAmount, getMonthName } from '../../utils';
-import { ChartCard } from '../../design-system';
+import { formatAmount, formatAxisAmount, getMonthName } from '../../utils';
+import { ChartCard, DistributionChart, useSkipEnterOnMount } from '../../design-system';
+import { useDeferredAfterPaint } from '../../hooks/useDeferredAfterPaint';
 import { getCategoryColor } from './financesHelpers';
 
 // Helper: últimos N meses incluyendo el seleccionado, retorna labels cortos + valores
@@ -30,8 +31,10 @@ export const FinancesEvolutionChart = ({
   selectedYear,
   selectedMonth,
   monthlyTrendsData,
+  height = 190,
 }) => {
   const theme = useTheme();
+  const skipEnterOnMount = useSkipEnterOnMount();
   const isExpense = dataType === 'expenses';
   const accent = isExpense ? theme.palette.error.main : theme.palette.success.main;
 
@@ -40,10 +43,22 @@ export const FinancesEvolutionChart = ({
     [selectedYear, selectedMonth, monthlyTrendsData, dataType]
   );
 
-  const hasData = evolution.values.some((v) => v > 0);
+  // Ver comentario en CreditCardPaymentsChart: la serie nueva se entrega
+  // después de que la página se pintó para que ApexCharts no consuma el tiempo
+  // de animación durante el render pesado del cambio de mes.
+  const displayedEvolution = useDeferredAfterPaint(evolution);
+  const hasData = displayedEvolution.values.some((v) => v > 0);
 
-  const options = {
-    chart: { toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 300 } },
+  const options = useMemo(() => ({
+    chart: {
+      toolbar: { show: false },
+      zoom: { enabled: false },
+      animations: {
+        enabled: !skipEnterOnMount,
+        speed: 300,
+        dynamicAnimation: { enabled: !skipEnterOnMount, speed: 300 },
+      },
+    },
     stroke: { curve: 'smooth', width: 3, colors: [accent] },
     fill: {
       type: 'gradient',
@@ -63,15 +78,17 @@ export const FinancesEvolutionChart = ({
       hover: { size: 6 },
     },
     xaxis: {
-      categories: evolution.labels,
       labels: { style: { fontSize: '11px', colors: theme.palette.text.secondary } },
       axisBorder: { show: false },
       axisTicks: { show: false },
+      // El tooltip propio del eje X se dibuja debajo del gráfico y queda
+      // cortado por la card. La fecha ya aparece en el tooltip principal.
+      tooltip: { enabled: false },
     },
     yaxis: {
       labels: {
         style: { fontSize: '10px', colors: theme.palette.text.secondary },
-        formatter: (v) => (v >= 1000 ? `$${Math.round(v / 1000)}k` : `$${Math.round(v)}`),
+        formatter: (v) => formatAxisAmount(v),
       },
     },
     grid: {
@@ -85,14 +102,23 @@ export const FinancesEvolutionChart = ({
       y: { formatter: (v) => `${formatAmount(v)}` },
     },
     colors: [accent],
-  };
+  }), [accent, theme, skipEnterOnMount]);
 
-  const series = [{ name: isExpense ? 'Gastos' : 'Ingresos', data: evolution.values }];
+  // Las etiquetas viajan dentro de la serie para que, al cambiar de mes, solo
+  // se actualicen los datos y ApexCharts pueda animar la transición (en vez de
+  // rehacer el gráfico completo y producir un "pop").
+  const series = useMemo(() => [{
+    name: isExpense ? 'Gastos' : 'Ingresos',
+    data: displayedEvolution.values.map((value, index) => ({
+      x: displayedEvolution.labels[index],
+      y: value,
+    })),
+  }], [displayedEvolution, isExpense]);
 
   return (
-    <ChartCard caption="EVOLUCIÓN" title="Últimos 6 meses">
+    <ChartCard>
       {hasData ? (
-        <Chart options={options} series={series} type="area" height={190} />
+        <Chart options={options} series={series} type="area" height={height} />
       ) : (
         <Box sx={{ p: 4, textAlign: 'center' }}>
           <Typography variant="body2" color="text.secondary">
@@ -104,9 +130,8 @@ export const FinancesEvolutionChart = ({
   );
 };
 
-export const FinancesCategoriesChart = ({ dataType, monthlyData }) => {
+export const FinancesCategoriesChart = ({ dataType, monthlyData, height = 230 }) => {
   const theme = useTheme();
-  const isExpense = dataType === 'expenses';
 
   const categories = useMemo(() => {
     const sorted = monthlyData?.sortedCategories || [];
@@ -120,78 +145,15 @@ export const FinancesCategoriesChart = ({ dataType, monthlyData }) => {
     return top;
   }, [monthlyData, theme, dataType]);
 
-  const total = categories.reduce((sum, c) => sum + c.value, 0);
-
-  const options = {
-    chart: { toolbar: { show: false }, animations: { enabled: true } },
-    labels: categories.map((c) => c.name),
-    colors: categories.map((c) => c.color),
-    stroke: { width: 2, colors: [theme.palette.background.paper] },
-    dataLabels: { enabled: false },
-    legend: { show: false },
-    tooltip: {
-      theme: theme.palette.mode,
-      y: { formatter: (v) => formatAmount(v) },
-    },
-    plotOptions: {
-      pie: {
-        donut: {
-          size: '68%',
-          labels: {
-            show: true,
-            name: {
-              show: true,
-              fontSize: '11px',
-              color: theme.palette.text.secondary,
-              offsetY: 4,
-            },
-            value: {
-              show: true,
-              fontSize: '20px',
-              fontWeight: 800,
-              color: theme.palette.text.primary,
-              formatter: (v) => formatAmount(Number(v)),
-            },
-            total: {
-              show: true,
-              label: isExpense ? 'Gastos' : 'Ingresos',
-              fontSize: '11px',
-              color: theme.palette.text.secondary,
-              formatter: () => formatAmount(total),
-            },
-          },
-        },
-      },
-    },
-  };
-
   return (
-    <ChartCard caption="POR CATEGORÍAS" title="Top del mes">
-      {categories.length > 0 ? (
-        <>
-          <Chart options={options} series={categories.map((c) => c.value)} type="donut" height={190} />
-          <Box sx={{ px: 2.5, pb: 2, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-            {categories.map((c) => (
-              <Box key={c.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: c.color, flexShrink: 0 }} />
-                <Typography variant="caption" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                  {c.name}
-                </Typography>
-                <Typography variant="caption" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
-                  {formatAmount(c.value)}
-                </Typography>
-              </Box>
-            ))}
-          </Box>
-        </>
-      ) : (
-        <Box sx={{ p: 4, textAlign: 'center' }}>
-          <Typography variant="body2" color="text.secondary">
-            Sin categorías este mes.
-          </Typography>
-        </Box>
-      )}
-    </ChartCard>
+    <DistributionChart
+      items={categories}
+      title={null}
+      emptyLabel="Sin categorías este mes."
+      height={height}
+      variant="bars"
+      showLegend={false}
+    />
   );
 };
 

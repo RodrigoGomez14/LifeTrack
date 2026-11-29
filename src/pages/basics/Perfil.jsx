@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme, alpha } from '@mui/material/styles';
 import { useStore } from '../../store';
 import { useAuth } from '../../hooks/useAuth';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
+import { useFinanceYears } from '../../hooks/useFinanceYears';
+import { getMonthTotals, getCategoryTotals } from '../../domain/finances/aggregate';
+import { computeHabitStreaks } from '../../components/habits/habitsHelpers';
 import Layout from '../../components/layout/Layout';
+import { paths } from '../../navigation/paths';
 import {
   Grid,
   Paper,
@@ -40,221 +44,161 @@ import DateRangeIcon from '@mui/icons-material/DateRange';
 import SettingsIcon from '@mui/icons-material/Settings';
 import CheckIcon from '@mui/icons-material/Check';
 
-const Perfil = () => {
-  const theme = useTheme();
-  const { userData } = useStore();
-  const { user } = useAuth();
-  const navigate = useNavigate();
-  const isDesktop = useIsDesktop();
+// ── Cálculos puros del perfil ────────────────────────────────────────────────
+// Fuera del componente: no dependen de estado ni de identidad de funciones.
+const getMonthArs = (monthData) => {
+  if (!monthData) return 0;
+  if (Array.isArray(monthData.data)) return getMonthTotals(monthData).ars;
+  return monthData.total || 0;
+};
+
+const calculateFinanceStats = (userData) => {
+  const currentDate = new Date();
+  const currentYear = currentDate.getFullYear();
+  const currentMonth = currentDate.getMonth() + 1;
   
-  // Estados
-  const [activeTab, setActiveTab] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({
-    finances: {
-      currentMonthIncome: 0,
-      currentMonthExpense: 0,
-      balance: 0,
-      topCategories: [],
-      annualSavings: 0,
-      savingsProgress: 0
-    },
-    habits: {
+  const incomeMonth = userData?.finances?.incomes?.[currentYear]?.months?.[currentMonth];
+  const expenseMonth = userData?.finances?.expenses?.[currentYear]?.months?.[currentMonth];
+
+  // Totales canónicos: incluyen USD convertido, refunds y excluyen futuros/ocultos.
+  const currentMonthIncome = getMonthArs(incomeMonth);
+  const currentMonthExpense = getMonthArs(expenseMonth);
+
+  // Calcular balance
+  const balance = currentMonthIncome - currentMonthExpense;
+
+  // Obtener categorías principales de gastos
+  const topCategories = calculateTopCategories(expenseMonth, currentMonthExpense);
+  
+  // Calcular ahorro anual
+  const annualSavings = calculateAnnualSavings(userData, currentYear);
+  
+  // Calcular progreso de ahorro
+  const savingsGoal = userData?.config?.finances?.savingsGoal || 10000;
+  const savingsProgress = Math.min((annualSavings / savingsGoal) * 100, 100);
+  
+  return {
+    currentMonthIncome,
+    currentMonthExpense,
+    balance,
+    topCategories,
+    annualSavings,
+    savingsProgress
+  };
+};
+
+const calculateTopCategories = (monthData, totalExpense) => {
+  if (!monthData) return [];
+
+  const { sorted } = getCategoryTotals(monthData);
+  return sorted
+    .filter(([, data]) => data.total > 0)
+    .slice(0, 3)
+    .map(([category, data]) => ({
+      category,
+      amount: data.total,
+      percentage: totalExpense > 0 ? (data.total / totalExpense) * 100 : 0,
+    }));
+};
+
+const calculateAnnualSavings = (userData, year) => {
+  let annualSavings = 0;
+  
+  if (userData?.finances?.incomes?.[year] && userData?.finances?.expenses?.[year]) {
+    for (let month = 1; month <= 12; month++) {
+      const incomeMonth = userData.finances.incomes[year]?.months?.[month];
+      const expenseMonth = userData.finances.expenses[year]?.months?.[month];
+      const monthlyIncome = getMonthArs(incomeMonth);
+      const monthlyExpense = getMonthArs(expenseMonth);
+      annualSavings += (monthlyIncome - monthlyExpense);
+    }
+  }
+  
+  return annualSavings;
+};
+
+const calculateHabitStats = (userData) => {
+  if (!userData?.habits) {
+    return {
       total: 0,
       active: 0,
       completed: 0,
       streak: 0,
       topHabits: []
-    }
-  });
+    };
+  }
   
-  useEffect(() => {
-    if (userData) {
-      calculateStats();
-      setLoading(false);
-    }
-  }, [userData]);
+  // Obtener todos los hábitos (excluyendo el nodo "completed") y calcular la
+  // racha desde las completions reales, no desde un campo que nunca se escribe.
+  const habitsArray = Object.keys(userData.habits)
+    .filter(key => key !== 'completed')
+    .map(id => ({
+      id,
+      ...userData.habits[id],
+      streak: computeHabitStreaks(id, userData.habits.completed).current,
+    }));
   
+  // Contar hábitos activos
+  const total = habitsArray.length;
+  const active = habitsArray.filter(habit => habit.active !== false).length;
+  
+  // Calcular hábitos completados hoy
+  const today = new Date();
+  const dateStr = formatDate(today);
+  let completed = 0;
+  if (userData.habits.completed && userData.habits.completed[dateStr]) {
+    completed = Object.keys(userData.habits.completed[dateStr]).length;
+  }
+  
+  // Encontrar racha más larga
+  const streak = habitsArray.reduce((max, habit) => Math.max(max, habit.streak || 0), 0);
+  
+  // Hábitos principales (con mayor racha)
+  const topHabits = habitsArray
+    .sort((a, b) => (b.streak || 0) - (a.streak || 0))
+    .slice(0, 3)
+    .map(habit => ({
+      name: habit.name,
+      streak: habit.streak || 0
+    }));
+  
+  return {
+    total,
+    active,
+    completed,
+    streak,
+    topHabits
+  };
+};
+
+// Formatear fecha como YYYY-MM-DD para usar como clave
+const formatDate = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const Perfil = () => {
+  const theme = useTheme();
+  const userData = useStore((s) => s.userData);
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
+  useFinanceYears(new Date().getFullYear());
+
+  // Estados
+  const [activeTab, setActiveTab] = useState(0);
   const handleTabChange = (event, newValue) => {
     setActiveTab(newValue);
   };
+
+  // Estadísticas derivadas de userData: sin estado ni efecto, siempre en sincronía.
+  const stats = useMemo(() => ({
+    finances: calculateFinanceStats(userData),
+    habits: calculateHabitStats(userData),
+  }), [userData]);
   
-  const calculateStats = () => {
-    // Calcular estadísticas financieras
-    const financeStats = calculateFinanceStats();
-    
-    // Calcular estadísticas de hábitos
-    const habitStats = calculateHabitStats();
-    
-    // Actualizar el estado
-    setStats({
-      finances: financeStats,
-      habits: habitStats
-    });
-  };
-  
-  const calculateFinanceStats = () => {
-    const currentDate = new Date();
-    const currentYear = currentDate.getFullYear();
-    const currentMonth = currentDate.getMonth() + 1;
-    
-    // Obtener ingresos del mes actual
-    let currentMonthIncome = 0;
-    if (userData?.finances?.incomes?.[currentYear]?.months?.[currentMonth]) {
-      currentMonthIncome = userData.finances.incomes[currentYear].months[currentMonth].total || 0;
-    }
-    
-    // Obtener gastos del mes actual (excluyendo transacciones ocultas)
-    let currentMonthExpense = 0;
-    if (userData?.finances?.expenses?.[currentYear]?.months?.[currentMonth]) {
-      const monthData = userData.finances.expenses[currentYear].months[currentMonth];
-      if (monthData.data && Array.isArray(monthData.data)) {
-        currentMonthExpense = monthData.data
-          .filter(transaction => !transaction.hiddenFromList)
-          .reduce((sum, transaction) => sum + (transaction.amount || 0), 0);
-      } else {
-        currentMonthExpense = monthData.total || 0;
-      }
-    }
-    
-    // Calcular balance
-    const balance = currentMonthIncome - currentMonthExpense;
-    
-    // Obtener categorías principales de gastos
-    const topCategories = calculateTopCategories();
-    
-    // Calcular ahorro anual
-    const annualSavings = calculateAnnualSavings(currentYear);
-    
-    // Calcular progreso de ahorro
-    const savingsGoal = userData?.config?.finances?.savingsGoal || 10000;
-    const savingsProgress = Math.min((annualSavings / savingsGoal) * 100, 100);
-    
-    return {
-      currentMonthIncome,
-      currentMonthExpense,
-      balance,
-      topCategories,
-      annualSavings,
-      savingsProgress
-    };
-  };
-  
-  const calculateTopCategories = () => {
-    const currentDate = new Date();
-    const currentYear = currentDate.getFullYear();
-    const currentMonth = currentDate.getMonth() + 1;
-    
-    const monthData = userData?.finances?.expenses?.[currentYear]?.months?.[currentMonth];
-    
-    if (!monthData || !monthData.data || !Array.isArray(monthData.data)) {
-      return [];
-    }
-    
-    // Filtrar transacciones ocultas y agrupar por categoría
-    const categoryTotals = {};
-    
-    monthData.data.filter(tx => !tx.hiddenFromList).forEach(transaction => {
-      const category = transaction.category || 'Sin categoría';
-      categoryTotals[category] = (categoryTotals[category] || 0) + (transaction.amount || 0);
-    });
-    
-    // Convertir a array y ordenar
-    return Object.entries(categoryTotals)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([category, amount]) => ({
-        category,
-        amount,
-        percentage: (amount / stats.finances.currentMonthExpense) * 100
-      }));
-  };
-  
-  const calculateAnnualSavings = (year) => {
-    let annualSavings = 0;
-    
-    if (userData?.finances?.incomes?.[year] && userData?.finances?.expenses?.[year]) {
-      for (let month = 1; month <= 12; month++) {
-        const monthlyIncome = userData.finances.incomes[year]?.months?.[month]?.total || 0;
-        let monthlyExpense = 0;
-        
-        if (userData.finances.expenses[year]?.months?.[month]) {
-          const monthData = userData.finances.expenses[year].months[month];
-          if (monthData.data && Array.isArray(monthData.data)) {
-            monthlyExpense = monthData.data
-              .filter(transaction => !transaction.hiddenFromList)
-              .reduce((sum, transaction) => sum + (transaction.amount || 0), 0);
-          } else {
-            monthlyExpense = monthData.total || 0;
-          }
-        }
-        
-        annualSavings += (monthlyIncome - monthlyExpense);
-      }
-    }
-    
-    return annualSavings;
-  };
-  
-  const calculateHabitStats = () => {
-    if (!userData?.habits) {
-      return {
-        total: 0,
-        active: 0,
-        completed: 0,
-        streak: 0,
-        topHabits: []
-      };
-    }
-    
-    // Obtener todos los hábitos (excluyendo el nodo "completed")
-    const habitsArray = Object.keys(userData.habits)
-      .filter(key => key !== 'completed')
-      .map(id => ({
-        id,
-        ...userData.habits[id]
-      }));
-    
-    // Contar hábitos activos
-    const total = habitsArray.length;
-    const active = habitsArray.filter(habit => habit.active !== false).length;
-    
-    // Calcular hábitos completados hoy
-    const today = new Date();
-    const dateStr = formatDate(today);
-    let completed = 0;
-    if (userData.habits.completed && userData.habits.completed[dateStr]) {
-      completed = Object.keys(userData.habits.completed[dateStr]).length;
-    }
-    
-    // Encontrar racha más larga
-    const streak = habitsArray.reduce((max, habit) => Math.max(max, habit.streak || 0), 0);
-    
-    // Hábitos principales (con mayor racha)
-    const topHabits = habitsArray
-      .sort((a, b) => (b.streak || 0) - (a.streak || 0))
-      .slice(0, 3)
-      .map(habit => ({
-        name: habit.name,
-        streak: habit.streak || 0
-      }));
-    
-    return {
-      total,
-      active,
-      completed,
-      streak,
-      topHabits
-    };
-  };
-  
-  // Formatear fecha como YYYY-MM-DD para usar como clave
-  const formatDate = (date) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
   
   // Formatear moneda
   const formatCurrency = (amount) => {
@@ -290,26 +234,26 @@ const Perfil = () => {
             top: 0,
             left: 0,
             right: 0,
-            height: 120,
+            height: { xs: 80, md: 120 },
             bgcolor: theme.palette.primary.main,
             backgroundImage: `linear-gradient(45deg, ${theme.palette.primary.main} 0%, ${theme.palette.primary.dark} 100%)`,
             zIndex: 0
           }}
         />
         
-        <Grid container spacing={3}>
+        <Grid container spacing={{ xs: 2, md: 3 }}>
           <Grid item xs={12} md={4} sx={{ textAlign: 'center', zIndex: 1, mt: 1 }}>
             <Box sx={{ position: 'relative', display: 'inline-block' }}>
               <Avatar
                 src={user?.photoURL}
                 alt={userData?.displayName || user?.displayName || "Usuario"}
                 sx={{
-                  width: 140,
-                  height: 140,
+                  width: { xs: 96, md: 140 },
+                  height: { xs: 96, md: 140 },
                   border: `4px solid ${theme.palette.background.paper}`,
                   boxShadow: theme.shadows[5],
                   bgcolor: theme.palette.primary.dark,
-                  fontSize: 48
+                  fontSize: { xs: 34, md: 48 }
                 }}
               >
                 {!user?.photoURL && (userData?.displayName || user?.displayName || "U").charAt(0).toUpperCase()}
@@ -361,19 +305,20 @@ const Perfil = () => {
                 icon={<SettingsIcon />} 
                 label="Configuración" 
                 variant="outlined"
-                onClick={() => navigate('/Configuracion')} 
+                onClick={() => navigate(paths.settings)} 
                 clickable
+                sx={{ height: 44 }}
               />
             </Stack>
           </Grid>
           
           <Grid item xs={12} md={8} zIndex={1}>
-            <Paper sx={{ p: 3, borderRadius: 2, boxShadow: theme.shadows[1], mt: { xs: 2, md: 8 } }}>
+            <Paper sx={{ p: { xs: 2, md: 3 }, borderRadius: 2, boxShadow: theme.shadows[1], mt: { xs: 0, md: 8 } }}>
               <Typography variant="h6" gutterBottom>
                 Resumen Personal
               </Typography>
               
-              <Grid container spacing={3}>
+              <Grid container spacing={{ xs: 2, md: 3 }}>
                 <Grid item xs={12} sm={6}>
                   <Box sx={{ mb: 2 }}>
                     <Typography variant="subtitle2" color="textSecondary">
@@ -422,7 +367,7 @@ const Perfil = () => {
                   variant="contained" 
                   color="primary" 
                   fullWidth
-                  onClick={() => navigate('/Configuracion')}
+                  onClick={() => navigate(paths.settings)}
                   startIcon={<EditIcon />}
                 >
                   Editar Perfil
@@ -433,9 +378,9 @@ const Perfil = () => {
         </Grid>
       </Paper>
 
-      <Grid container spacing={3} component={AnimatedGroup}>
+      <Grid container spacing={{ xs: 2, md: 3 }} component={AnimatedGroup}>
         <Grid item xs={12} md={6} component={AnimatedItem}>
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 2 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2 }}>
             <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center' }}>
               <AccountBalanceWalletIcon sx={{ mr: 1, color: theme.palette.primary.main }} />
               Estado Financiero
@@ -489,7 +434,7 @@ const Perfil = () => {
               variant="outlined" 
               color="primary" 
               fullWidth
-              onClick={() => navigate('/Gastos')}
+              onClick={() => navigate(paths.expenses)}
               sx={{ mt: 1 }}
             >
               Ver Detalles Financieros
@@ -498,7 +443,7 @@ const Perfil = () => {
         </Grid>
         
         <Grid item xs={12} md={6} component={AnimatedItem}>
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 2 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2 }}>
             <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center' }}>
               <EmojiEventsIcon sx={{ mr: 1, color: theme.palette.warning.main }} />
               Progreso de Hábitos
@@ -535,7 +480,7 @@ const Perfil = () => {
               variant="outlined" 
               color="primary" 
               fullWidth
-              onClick={() => navigate('/Habitos')}
+              onClick={() => navigate(paths.habits)}
               sx={{ mt: 1 }}
             >
               Ver Todos los Hábitos
@@ -548,9 +493,9 @@ const Perfil = () => {
   
   const renderStatsTab = () => (
     <Box>
-      <Grid container spacing={3} component={AnimatedGroup}>
+      <Grid container spacing={{ xs: 2, md: 3 }} component={AnimatedGroup}>
         <Grid item xs={12} md={7} component={AnimatedItem}>
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 2, mb: 3 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2, mb: 3 }}>
             <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center' }}>
               <BarChartIcon sx={{ mr: 1, color: theme.palette.primary.main }} />
               Gastos por Categoría
@@ -591,7 +536,7 @@ const Perfil = () => {
                 <Button 
                   variant="text" 
                   color="primary" 
-                  onClick={() => navigate('/Gastos')}
+                  onClick={() => navigate(paths.expenses)}
                   sx={{ mt: 1 }}
                 >
                   Ver Todas las Categorías
@@ -606,7 +551,7 @@ const Perfil = () => {
             )}
           </Paper>
           
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 2 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2 }}>
             <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center' }}>
               <DateRangeIcon sx={{ mr: 1, color: theme.palette.primary.main }} />
               Hábitos Destacados
@@ -636,7 +581,7 @@ const Perfil = () => {
                 <Button 
                   variant="text" 
                   color="primary" 
-                  onClick={() => navigate('/Habitos')}
+                  onClick={() => navigate(paths.habits)}
                   sx={{ mt: 1 }}
                 >
                   Ver Todos los Hábitos
@@ -653,7 +598,7 @@ const Perfil = () => {
         </Grid>
         
         <Grid item xs={12} md={5} component={AnimatedItem}>
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 2, mb: 3 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2, mb: 3 }}>
             <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center' }}>
               <SavingsIcon sx={{ mr: 1, color: theme.palette.success.main }} />
               Ahorro Anual
@@ -726,7 +671,7 @@ const Perfil = () => {
             </Box>
           </Paper>
           
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 2 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2 }}>
             <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center' }}>
               <MonetizationOnIcon sx={{ mr: 1, color: theme.palette.warning.main }} />
               Próximos Vencimientos
@@ -770,7 +715,7 @@ const Perfil = () => {
                 <Button 
                   variant="text" 
                   color="primary" 
-                  onClick={() => navigate('/tarjetas')}
+                  onClick={() => navigate(paths.cards)}
                   sx={{ mt: 1 }}
                 >
                   Ver Todas las Tarjetas
@@ -785,7 +730,7 @@ const Perfil = () => {
                   variant="outlined" 
                   color="primary" 
                   size="small"
-                  onClick={() => navigate('/nuevaTarjeta')}
+                  onClick={() => navigate(paths.cardNew)}
                   sx={{ mt: 2 }}
                 >
                   Agregar Tarjeta
@@ -799,9 +744,9 @@ const Perfil = () => {
   );
 
   return (
-    <Layout title="Mi Perfil">
-      <PageContainer wide sx={{ py: 4 }}>
-        {loading ? (
+    <Layout>
+      <PageContainer wide sx={{ py: { xs: 2, md: 4 } }}>
+        {!userData ? (
           <Box sx={{ textAlign: 'center', py: 5 }}>
             <CircularProgress />
             <Typography variant="body1" sx={{ mt: 2 }}>

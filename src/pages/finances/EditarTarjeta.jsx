@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Snackbar, Alert, Box } from '@mui/material';
 import Layout from '../../components/layout/Layout';
-import { useStore } from '../../store';
+import { backNavigationState } from '../../navigation/backNavigation';
+import { isSafeInternalPath, paths } from '../../navigation/paths';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import TarjetasAddEditSheet from '../../components/finances/TarjetasAddEditSheet';
 
 const EditarTarjeta = () => {
   const navigate = useNavigate();
   const { cardId } = useParams();
-  const { userData } = useStore();
+  const location = useLocation();
+  const userData = useUserDataSlices('creditCards');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const showAlert = (message, severity = 'success') => setSnackbar({ open: true, message, severity });
 
@@ -21,7 +24,7 @@ const EditarTarjeta = () => {
 
   if (!card) {
     return (
-      <Layout title="Editar tarjeta" showBack onBack={() => navigate('/tarjetas')}>
+      <Layout onBack={() => navigate(paths.cards, { state: backNavigationState() })}>
         <Snackbar open={snackbar.open} autoHideDuration={5000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
           <Alert onClose={() => setSnackbar((s) => ({ ...s, open: false }))} severity="error"
@@ -31,15 +34,17 @@ const EditarTarjeta = () => {
     );
   }
 
-  const backUrl = `/tarjeta?id=${cardId}`;
+  const backUrl = isSafeInternalPath(location.state?.from)
+    ? location.state.from
+    : paths.card(cardId);
 
   return (
-    <Layout title="Editar tarjeta" showBack onBack={() => navigate(backUrl)}>
+    <Layout>
       <Box sx={{ maxWidth: 480, mx: 'auto', pt: 2 }}>
         <TarjetasAddEditSheet
-          onBack={() => navigate(backUrl)}
+          onBack={() => navigate(backUrl, { state: backNavigationState() })}
           editCard={card}
-          onSuccess={(msg) => { showAlert(msg, 'success'); setTimeout(() => navigate(backUrl), 600); }}
+          onSuccess={(msg) => { showAlert(msg, 'success'); setTimeout(() => navigate(backUrl, { state: backNavigationState() }), 600); }}
           onError={(msg) => showAlert(msg, 'error')}
         />
       </Box>

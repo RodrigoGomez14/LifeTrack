@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, Button, Snackbar, Alert, alpha,
 } from '@mui/material';
@@ -10,35 +10,33 @@ import BackspaceIcon from '@mui/icons-material/BackspaceOutlined';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
-import { updatePlant } from '../../services/plants';
-import { checkSearch, getDate } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { savePlantWeighIn } from '../../services/plants';
+import { getWeighInDateKey, isDryingFinished } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat, ReviewDateRow } from '../../design-system';
 
 const COLOR = '#E65100';
 const STEPS = 2;
 
-const formatDate = (date) => {
-  if (!date) return null;
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yy = date.getFullYear();
-  return `${dd}/${mm}/${yy}`;
+const formatDisplayDate = (date) => {
+  if (!date) return '';
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
 };
 
 const IndicarPeso = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const { plantId } = useParams();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
-  const tipo = new URLSearchParams(location.search).get('tipo') || 'humedo';
+  const tipo = searchParams.get('tipo') || 'humedo';
   const isHumedo = tipo === 'humedo';
   const title = isHumedo ? 'Peso Húmedo' : 'Peso Seco';
-  const field = isHumedo ? 'pesoHumedo' : 'pesoSeco';
 
   const [step, setStep] = useState(0);
   const [raw, setRaw] = useState('');
@@ -58,12 +56,6 @@ const IndicarPeso = () => {
     return null;
   }, [userData, plantId]);
 
-  const handleKeyPress = (key) => {
-    if (key === 'backspace') { setRaw((v) => v.slice(0, -1)); return; }
-    if (raw === '0' && key !== ',') { setRaw(key); return; }
-    setRaw((v) => v + key);
-  };
-
   const formatDisplay = (val) => {
     if (!val || val === '0') return '0';
     const parts = val.split(',');
@@ -72,15 +64,42 @@ const IndicarPeso = () => {
   };
 
   const pesoGramos = raw ? parseInt(raw.replace(',', '')) : 0;
-  const canAdvance = pesoGramos > 0;
+  const dryingFinished = isDryingFinished(plant);
+  const typeError = plant && (isHumedo
+    ? (dryingFinished ? 'El secado ya terminó. Registrá el peso seco final.' : '')
+    : (!dryingFinished ? 'Todavía no terminó el secado. Seguí registrando el peso húmedo diario.' : ''));
+  const canAdvance = pesoGramos > 0 && !typeError;
+
+  const selectedDateKey = getWeighInDateKey(fecha);
+  const existingWeighIn = isHumedo ? plant?.pesajes?.[selectedDateKey] : null;
+
+  const { handleKeyPress } = useNumericKeypad({
+    value: raw,
+    onChange: setRaw,
+    active: step === 0,
+    allowDecimal: false,
+  });
 
   const handleSubmit = async () => {
     if (!canAdvance || !plant) return;
+    if (typeError) {
+      setSnack(typeError);
+      return;
+    }
     setSubmitting(true);
     try {
-      const date = formatDate(fecha) || getDate();
-      await updatePlant(plant.id, { [field]: pesoGramos }, { isArchived: false });
-      setSavedSnapshot({ pesoGramos, plantName: plant.name, title });
+      await savePlantWeighIn(plant.id, {
+        tipo: isHumedo ? 'humedo' : 'seco',
+        peso: pesoGramos,
+        fecha,
+        setInitialWet: isHumedo && !(Number(plant.pesoHumedo) > 0),
+      });
+      setSavedSnapshot({
+        pesoGramos,
+        plantName: plant.name,
+        title,
+        fecha: formatDisplayDate(fecha),
+      });
     } catch {
       setSnack('Error al guardar');
     }
@@ -99,7 +118,7 @@ const IndicarPeso = () => {
     return (
       <AnimatedSuccess color={COLOR} title={`¡${savedSnapshot.title} registrado!`}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-          {savedSnapshot.plantName}
+          {savedSnapshot.plantName} · {savedSnapshot.fecha}
         </Typography>
         <Typography variant="h3" sx={{ fontWeight: 800, color: COLOR, mb: 2 }}>
           {savedSnapshot.pesoGramos}g
@@ -115,7 +134,7 @@ const IndicarPeso = () => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : (canAdvance ? (step === 0 ? goNext : handleSubmit) : undefined)}>
       {savedSnapshot ? renderSuccess() : (
         <>
           <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
@@ -125,6 +144,12 @@ const IndicarPeso = () => {
           </Box>
 
           <WizardProgressDots total={STEPS} current={step} color={COLOR} />
+
+          {typeError && (
+            <Alert severity="warning" sx={{ mx: 3, mt: 1.5, borderRadius: 2 }}>
+              {typeError}
+            </Alert>
+          )}
 
           <Box sx={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
             {step === 0 && (
@@ -164,16 +189,22 @@ const IndicarPeso = () => {
             )}
 
             {step === 1 && (
-              <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, px: 3, pt: 2 }}>
-                <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography></AnimatedItem>
-                <AnimatedItem><ReviewCard color={COLOR}>
-                  <ReviewRow label="Planta" value={plant?.name} />
-                  <ReviewRow label={title} color={COLOR}>{`${pesoGramos}g`}</ReviewRow>
-                  <ReviewRow label="Fecha">
-                    <Box sx={{ maxWidth: 160 }}>
+              <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, px: 3, pt: 2 }}>
+                <AnimatedItem><ReviewHeader title="Confirmar" /></AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label="PLANTA">
+                    <ReviewStat label="Planta" value={plant?.name || '—'} color={COLOR} />
+                  </ReviewSection>
+                </AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label="FECHA">
+                    <ReviewDateRow>
                       <DatePicker
                         value={fecha}
                         onChange={(d) => d && setFecha(d)}
+                        maxDate={new Date()}
                         slotProps={{
                           textField: {
                             size: 'small',
@@ -181,9 +212,20 @@ const IndicarPeso = () => {
                           },
                         }}
                       />
-                    </Box>
-                  </ReviewRow>
-                </ReviewCard></AnimatedItem>
+                    </ReviewDateRow>
+                    {existingWeighIn && (
+                      <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 1 }}>
+                        Ya hay un pesaje de {existingWeighIn.pesoHumedo} g para este día. Guardar lo reemplaza.
+                      </Typography>
+                    )}
+                  </ReviewSection>
+                </AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label={title.toUpperCase()}>
+                    <ReviewStat label={title} value={`${pesoGramos} g`} color={COLOR} hero />
+                  </ReviewSection>
+                </AnimatedItem>
               </AnimatedGroup>
             )}
           </Box>
@@ -199,7 +241,7 @@ const IndicarPeso = () => {
           </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

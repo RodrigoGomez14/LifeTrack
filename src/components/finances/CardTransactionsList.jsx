@@ -14,21 +14,9 @@ import {
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
-import { formatNumber } from '../../utils';
+import { formatNumber, parseDate } from '../../utils';
 import { getCategoryIcon, getCategoryColor } from './financesHelpers';
 import { AnimatedGroup, AnimatedItem } from '../../design-system';
-
-const parseFechaFlexible = (dateStr) => {
-  if (!dateStr || dateStr === 'Invalid Date') return new Date(0);
-  const s = dateStr.toString().trim();
-  try {
-    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) { const [d, m, y] = s.split('/').map(Number); return new Date(y, m - 1, d); }
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) { const [y, m, d] = s.split('T')[0].split('-').map(Number); return new Date(y, m - 1, d); }
-    if (/^\d{1,2}-\d{1,2}-\d{4}$/.test(s)) { const [d, m, y] = s.split('-').map(Number); return new Date(y, m - 1, d); }
-    const t = Date.parse(s);
-    return isNaN(t) ? new Date(0) : new Date(t);
-  } catch { return new Date(0); }
-};
 
 const labelFromDate = (date) => {
   if (!date || date.getTime() === 0) return 'Sin fecha';
@@ -76,9 +64,12 @@ const CardTransactionsList = ({
   const groupsByDate = useMemo(() => {
     const groups = new Map();
     filtered.forEach((tx) => {
-      const d = parseFechaFlexible(tx.date);
-      const key = isNaN(d.getTime()) ? 'invalid' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      if (!groups.has(key)) groups.set(key, { date: d, items: [], total: 0, totalUSD: 0 });
+      const parsedDate = parseDate(tx.date);
+      const d = parsedDate || new Date(0);
+      const key = parsedDate
+        ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth() + 1).padStart(2, '0')}-${String(parsedDate.getDate()).padStart(2, '0')}`
+        : 'invalid';
+      if (!groups.has(key)) groups.set(key, { key, date: d, items: [], total: 0, totalUSD: 0 });
       groups.get(key).items.push(tx);
       groups.get(key).total += tx.amount || 0;
       if (tx.currency === 'USD') {
@@ -124,8 +115,8 @@ const CardTransactionsList = ({
       ) : (
         <AnimatedGroup>
           <Stack spacing={2}>
-            {groupsByDate.map((group, gi) => (
-              <AnimatedItem key={gi}>
+            {groupsByDate.map((group) => (
+              <AnimatedItem key={group.key} offsetY={4} duration={0.18}>
                 <Box>
                   <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1 }}>
                     <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.secondary' }}>
@@ -144,7 +135,7 @@ const CardTransactionsList = ({
                   <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, overflow: 'hidden' }}>
                     <Stack divider={<Divider />}>
                       {group.items.map((tx, ti) => {
-                        const id = `${gi}-${ti}`;
+                        const id = `${group.key}-${ti}`;
                         const isExpanded = expandedTx === id;
                         const color = getCategoryColor(tx.category || 'default', theme, 'expenses');
 
@@ -209,7 +200,7 @@ const CardTransactionsList = ({
                                   </Typography>
                                 )}
                                 <Typography variant="caption" color="text.secondary">
-                                  {fullDateLabel(parseFechaFlexible(tx.date))}
+                                  {fullDateLabel(parseDate(tx.date))}
                                 </Typography>
                                 <Typography variant="caption" color="text.secondary">
                                   Pago con tarjeta{tx.currency === 'USD' ? ` · USD ${formatNumber(tx.amountUSD || 0, { abbreviate: false })}` : ''}

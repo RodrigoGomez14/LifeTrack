@@ -4,17 +4,7 @@ import { useTheme, alpha } from '@mui/material/styles';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import LocalFloristIcon from '@mui/icons-material/LocalFlorist';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import { getStageIcon } from './plantsHelpers';
-
-// Etiqueta del botón de avance de etapa según la etapa actual.
-function getStageButtonLabel(etapa) {
-  if (etapa === 'Floracion') return 'Lavar raíces';
-  if (etapa === 'Lavado de Raices') return 'Cosechar';
-  if (etapa === 'Germinacion') return 'Cambiar a Vegetativo';
-  if (etapa === 'Vegetativo') return 'Cambiar a Floracion';
-  if (etapa === 'Secado') return 'Enfrascar';
-  return 'Cambiar etapa';
-}
+import { getStageActionLabel, getStageIcon } from './plantsHelpers';
 
 // Dato inline (caption + valor grande) que aparece dentro del bloque con fondo oscuro.
 const InlineStat = ({ label, value }) => (
@@ -186,7 +176,7 @@ const PlantHero = ({ plant, onChangeProfilePhoto, onChangeStage }) => {
                     }),
                   }}
                 >
-                  {getStageButtonLabel(plant.etapa)}
+                  {getStageActionLabel(plant.etapa)}
                 </Button>
               )}
             </Box>

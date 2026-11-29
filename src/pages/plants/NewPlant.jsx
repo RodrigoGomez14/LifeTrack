@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
   Box, Typography, IconButton, TextField, Snackbar, Alert, Button,
   FormControl, InputLabel, Select, MenuItem,
@@ -11,10 +12,11 @@ import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
 import { addPlant } from '../../services/plants';
-import { AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
-import { useStore } from '../../store';
+import { AnimatedStep, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat, ReviewDateRow } from '../../design-system';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
 
 const STEPS_TOTAL = 2;
 
@@ -30,7 +32,7 @@ const formatDate = (date) => {
 const NewPlant = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('plants');
 
   const ambientes = Object.entries(userData?.plants?.ambientes || {})
     .map(([id, a]) => ({ id, ...a }))
@@ -103,14 +105,17 @@ const NewPlant = () => {
           sx={{ maxWidth: 320, bgcolor: '#43a047', color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { bgcolor: '#2e7d32' } }}>
           Crear otra
         </Button>
-        <Button onClick={() => navigate('/plantas')} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Plantas</Button>
+        <Button onClick={() => navigate(paths.plants)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Plantas</Button>
       </AnimatedSuccess>
     );
   };
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-      <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+      <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+        if (step === 0) { if (canAdvanceStep0) goNext(); }
+        else if (canSubmit) handleSubmit();
+      }}>
         {savedSnapshot ? (
           renderSuccess()
         ) : (
@@ -128,7 +133,7 @@ const NewPlant = () => {
 
             <WizardProgressDots total={STEPS_TOTAL} current={step} color="#43a047" />
 
-            <Box sx={{ flex: 1, overflow: 'auto', px: 3, pb: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <AnimatedStep step={step} sx={{ flex: 1, overflow: 'auto', px: 3, pb: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
 
               {/* Step 0 — Datos básicos */}
               {step === 0 && (
@@ -159,7 +164,7 @@ const NewPlant = () => {
                       No tenés ambientes.{' '}
                       <Box
                         component="span"
-                        onClick={() => navigate('/ambientes')}
+                        onClick={() => navigate(paths.environments)}
                         sx={{ color: 'primary.main', fontWeight: 600, cursor: 'pointer' }}
                       >
                         Crear uno
@@ -171,32 +176,43 @@ const NewPlant = () => {
 
               {/* Step 1 — Confirmación */}
               {step === 1 && (
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+                  <ReviewHeader title="Confirmar" />
 
-                  <ReviewCard color="#43a047">
-                    <ReviewRow label="Plantas" color="#43a047">{`${name.trim()} x${qty}`}</ReviewRow>
-                    <ReviewRow label="Ambiente">
-                      {ambientes.find((a) => a.id === ambienteId)?.number ? `Ambiente ${ambientes.find((a) => a.id === ambienteId).number}` : 'Sin ambiente'}
-                    </ReviewRow>
-                    <ReviewRow label="Inicio de germinación">
-                      <Box sx={{ maxWidth: 160 }}>
-                        <DatePicker
-                          value={birthDate}
-                          onChange={(date) => setBirthDate(date)}
-                          slotProps={{
-                            textField: {
-                              size: 'small',
-                              sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } },
-                            },
-                          }}
-                        />
-                      </Box>
-                    </ReviewRow>
-                  </ReviewCard>
+                  <ReviewSection label="PLANTAS">
+                    <ReviewStat
+                      label="Nuevas plantas"
+                      value={`${name.trim()} x${qty}`}
+                      color="#43a047"
+                      valueSx={{ fontSize: '1.25rem' }}
+                    />
+                  </ReviewSection>
+
+                  <ReviewSection label="FECHA">
+                    <ReviewDateRow label="Inicio de germinación">
+                      <DatePicker
+                        value={birthDate}
+                        onChange={(date) => setBirthDate(date)}
+                        slotProps={{
+                          textField: {
+                            size: 'small',
+                            sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } },
+                          },
+                        }}
+                      />
+                    </ReviewDateRow>
+                  </ReviewSection>
+
+                  <ReviewSection label="AMBIENTE">
+                    <ReviewStat
+                      label="Ambiente"
+                      value={ambientes.find((a) => a.id === ambienteId)?.number ? `Ambiente ${ambientes.find((a) => a.id === ambienteId).number}` : 'Sin ambiente'}
+                      color="#43a047"
+                    />
+                  </ReviewSection>
                 </Box>
               )}
-            </Box>
+            </AnimatedStep>
 
             {/* Footer */}
             {step === 0 ? (
@@ -223,7 +239,7 @@ const NewPlant = () => {
             </Snackbar>
           </>
         )}
-      </Box>
+      </WizardShell>
     </LocalizationProvider>
   );
 };

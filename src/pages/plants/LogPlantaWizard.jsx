@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, Button, TextField,
   Chip, Snackbar, Alert, alpha,
@@ -17,19 +17,22 @@ import WavesIcon from '@mui/icons-material/Waves';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
-import { addPlantActivity } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
-import * as db from '../../services/database';
-import { checkSearch, getDate } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { savePlantLogs } from '../../services/plants';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat } from '../../design-system';
+import { getDate } from '../../utils';
+import { formatMeasurementDigits, measurementToNumber } from '../../utils/measurements';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import {
   getAmbientPlants,
   getInitialPlantSelection,
+  getNextPlantInGroup,
   getRdwcGroups,
-  isHarvestedPlant,
+  groupPlantsByAmbiente,
 } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
 
 const STAGE_ICONS = {
   Germinacion: SpaIcon, Vegetativo: GrassIcon, Floracion: LocalFloristIcon,
@@ -44,23 +47,81 @@ const STAGE_COLORS = {
 
 const STEPS = [
   { key: 'ph', label: 'pH', unit: '', hint: 'Medí el pH de la solución' },
+  { key: 'phReg', label: 'pH regulado', unit: '', hint: 'Por defecto es igual al pH medido; cambialo si lo regulaste' },
   { key: 'ec', label: 'EC', unit: 'mS/cm', hint: 'Medí la conductividad eléctrica' },
-  { key: 'ppm', label: 'PPM', unit: '', hint: 'Medí las partes por millón' },
   { key: 'waterTemp', label: 'Temp. agua', unit: '°C', hint: 'Medí la temperatura del agua' },
 ];
 
-const now = () => new Date();
-const formatTime = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+// Mismos colores que usa el detalle de la planta para cada medición, así el
+// paso de revisión se ve igual que el log una vez guardado.
+const METRIC_COLORS = {
+  ph: '#4CAF50',
+  phReg: '#4CAF50',
+  ec: '#2196F3',
+  waterTemp: '#E91E63',
+};
+
+// Numpad sin coma: en las mediciones la coma decimal se ubica sola a partir de
+// los dígitos ingresados (ver utils/measurements). El hueco conserva la grilla
+// de 3 columnas con el 0 centrado.
+const NUMPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', null, '0', 'backspace'];
+
+// "DD/MM/YYYY" → Date para el DatePicker.
+const displayDateToDate = (value) => {
+  const [d, m, y] = (value || '').split('/');
+  return new Date(Number(y), Number(m) - 1, Number(d));
+};
+
+// Encabezado compacto de ambiente para los sub-listados del paso 1.
+const AmbienteLabel = ({ number, rdwc }) => {
+  const theme = useTheme();
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, mb: 0.75, px: 0.5 }}>
+      <Typography
+        sx={{
+          fontSize: number == null ? '0.8rem' : '0.62rem',
+          fontWeight: 700,
+          letterSpacing: number == null ? 0 : 1.2,
+          textTransform: 'uppercase',
+          color: 'text.secondary',
+        }}
+      >
+        {number == null ? 'Sin ambiente' : 'Ambiente'}
+      </Typography>
+      {number != null && (
+        <Typography sx={{ fontSize: '1.05rem', fontWeight: 800, lineHeight: 1, color: theme.palette.primary.main }}>
+          {number}
+        </Typography>
+      )}
+      {rdwc && (
+        <Chip
+          label="RDWC"
+          size="small"
+          sx={{
+            height: 15,
+            fontSize: '0.52rem',
+            fontWeight: 700,
+            alignSelf: 'center',
+            bgcolor: alpha(theme.palette.primary.main, 0.12),
+            color: theme.palette.primary.main,
+          }}
+        />
+      )}
+    </Box>
+  );
+};
 
 const LogPlantaWizard = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
-  const dateParam = new URLSearchParams(location.search).get('date') || '';
-  const logDate = dateParam || getDate();
+  const plantId = searchParams.get('plantId') || '';
+  // La fecha del log arranca siempre en hoy, sin importar desde qué día se
+  // abrió el wizard. La única forma de cambiarla es el selector del paso de
+  // revisión (`customDate`).
+  const logDate = getDate();
 
   const activePlants = useMemo(
     () => (userData?.plants?.active
@@ -71,7 +132,7 @@ const LogPlantaWizard = () => {
   const ambientes = useMemo(() => userData?.plants?.ambientes || {}, [userData]);
 
   const [step, setStep] = useState(0);
-  const [values, setValues] = useState({ ph: '', ec: '', ppm: '', waterTemp: '' });
+  const [values, setValues] = useState({ ph: '', phReg: '', ec: '', waterTemp: '' });
   const [selectedPlantIds, setSelectedPlantIds] = useState(() =>
     getInitialPlantSelection(activePlants, ambientes, plantId)
   );
@@ -80,13 +141,12 @@ const LogPlantaWizard = () => {
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
   const [customDate, setCustomDate] = useState(null);
+  // Marca que se entró a una medición desde una card del paso de revisión.
+  // En ese caso el primer Enter (o "Siguiente") vuelve directo a revisar en
+  // vez de recorrer las mediciones restantes.
+  const [editingFromReview, setEditingFromReview] = useState(false);
 
   const submittingRef = useRef(false);
-
-  // Planta y ambiente de origen (los que llegan por ?id=).
-  const originPlant = activePlants.find((p) => p.id === plantId) || null;
-  const originAmbiente = originPlant?.ambienteId ? ambientes[originPlant.ambienteId] : null;
-  const isRdwc = !!originAmbiente?.rdwc && !isHarvestedPlant(originPlant);
 
   // El listado se acota al ambiente de la planta de origen (?id=) o, si se
   // entró sin id, al ambiente de la primera planta seleccionada. Se filtra por
@@ -99,7 +159,10 @@ const LogPlantaWizard = () => {
   }, [plantId, selectedPlantIds]);
 
   const scopedPlants = useMemo(
-    () => getAmbientPlants(activePlants, scopePlantId, { excludeHarvested: true }),
+    () => [...getAmbientPlants(activePlants, scopePlantId, { excludeHarvested: true })]
+      // El log avanza siempre en orden numérico ascendente (1, 2, 3...),
+      // independiente del orden físico configurado para el wizard de fotos.
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true })),
     [activePlants, scopePlantId]
   );
 
@@ -107,19 +170,10 @@ const LogPlantaWizard = () => {
   // seleccionar/deseleccionar todo el ambiente de una sola vez.
   const rdwcGroups = useMemo(() => getRdwcGroups(scopedPlants, ambientes), [scopedPlants, ambientes]);
 
-  // También cubre el caso sin ?id=: si la selección incluye un bloque RDWC,
-  // el wizard lo trata como una unidad.
-  const selectionIsRdwc = useMemo(() => {
-    if (isRdwc) return true;
-    return [...selectedPlantIds].some((id) => {
-      const plant = activePlants.find((p) => p.id === id);
-      const group = plant?.ambienteId ? rdwcGroups[plant.ambienteId] : null;
-      return !!group && group.includes(id);
-    });
-  }, [isRdwc, selectedPlantIds, activePlants, rdwcGroups]);
-
-  const { groupA, groupB, groupC } = useMemo(() => {
-    const a = [];
+  // Un log está completo con las mediciones base del día. A partir de este
+  // flujo el pH regulado se carga en el mismo registro, así que no hay una
+  // segunda pasada: si el log del día ya existe, la planta queda bloqueada.
+  const { groupB, groupC } = useMemo(() => {
     const b = [];
     const c = [];
     scopedPlants.forEach((p) => {
@@ -127,30 +181,36 @@ const LogPlantaWizard = () => {
       const completeLog = logs.find((e) =>
         e.date === logDate && e.ph !== undefined && e.ec !== undefined && e.ppm !== undefined
       );
-      if (completeLog) {
-        if (completeLog.phReg === undefined) a.push(p);
-        else c.push(p);
-      } else {
-        b.push(p);
-      }
+      if (completeLog) c.push(p);
+      else b.push(p);
     });
-    return { groupA: a, groupB: b, groupC: c };
+    return { groupB: b, groupC: c };
   }, [scopedPlants, logDate]);
 
-  const activeGroup = useMemo(() => {
-    if (selectedPlantIds.size === 0) return null;
-    // En RDWC el bloque se comporta como una unidad: si alguna planta todavía
-    // no tiene log del día, corresponde cargar un log nuevo; si todas lo tienen,
-    // corresponde regular el pH.
-    if (selectionIsRdwc) {
-      return [...selectedPlantIds].some((id) => groupB.some((p) => p.id === id)) ? 'b' : 'a';
-    }
-    const firstId = [...selectedPlantIds][0];
-    if (groupA.some((p) => p.id === firstId)) return 'a';
-    return 'b';
-  }, [selectedPlantIds, groupA, groupB, selectionIsRdwc]);
+  // Estado del log de cada planta visible, para repartirlas después dentro de
+  // cada ambiente sin recalcular la clasificación.
+  const logStatusById = useMemo(() => {
+    const status = new Map();
+    groupB.forEach((p) => status.set(p.id, 'sinLog'));
+    groupC.forEach((p) => status.set(p.id, 'completas'));
+    return status;
+  }, [groupB, groupC]);
 
-  // Las plantas ya completas y reguladas no se pueden seleccionar. Si la
+  // Secciones por ambiente para el listado del paso 1. Cada grupo de estado
+  // (sin log, completas) las usa para mostrar sus plantas separadas por
+  // ambiente, en orden 1, 2, 3... y "Sin ambiente" al final. Dentro de cada
+  // sección se conserva el orden original de las plantas.
+  const ambienteSections = useMemo(
+    () =>
+      groupPlantsByAmbiente(scopedPlants, ambientes).map((section) => ({
+        ...section,
+        sinLog: section.plants.filter((p) => logStatusById.get(p.id) === 'sinLog'),
+        completas: section.plants.filter((p) => logStatusById.get(p.id) === 'completas'),
+      })),
+    [scopedPlants, ambientes, logStatusById]
+  );
+
+  // Las plantas con el log del día ya cargado no se pueden seleccionar. Si la
   // selección inicial (el bloque RDWC completo) las incluía, se sacan.
   useEffect(() => {
     if (groupC.length === 0 || selectedPlantIds.size === 0) return;
@@ -161,12 +221,13 @@ const LogPlantaWizard = () => {
     });
   }, [groupC, selectedPlantIds]);
 
-  const mode = activeGroup === 'a' ? 'regulate' : null;
-  const TOTAL_STEPS = mode === 'regulate' ? 2 : 6;
+  // Plantas + una pantalla por medición (pH, pH regulado, EC, temp.) +
+  // revisión final. El flujo es único: no hay un modo aparte para regular pH.
+  const TOTAL_STEPS = STEPS.length + 2;
 
   const isPlantStep = step === 0;
   const isLastStep = step === TOTAL_STEPS - 1;
-  const currentStep = !isPlantStep && !isLastStep && mode !== 'regulate' ? STEPS[step - 1] : null;
+  const currentStep = !isPlantStep && !isLastStep ? STEPS[step - 1] : null;
 
   const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
@@ -188,90 +249,120 @@ const LogPlantaWizard = () => {
     });
   };
 
-  const isRdwcPlant = (id) => {
-    const plant = activePlants.find((p) => p.id === id);
-    return !!plant?.ambienteId && !!ambientes[plant.ambienteId]?.rdwc;
+  const activeField = currentStep?.key;
+
+  // El pH regulado vacío significa "igual al pH medido": así el paso se puede
+  // pasar con Enter y solo se guarda `phReg` cuando hubo una regulación real.
+  const phRegValue = values.phReg || values.ph;
+  const phNumber = values.ph ? measurementToNumber(values.ph) : null;
+  const phRegNumber = values.phReg ? measurementToNumber(values.phReg) : null;
+  const hasRegulation = phRegNumber !== null && phRegNumber !== phNumber;
+  const activeFieldValue = activeField === 'phReg'
+    // En la edición puntual desde revisar el campo debe verse vacío, sin el
+    // fallback al pH medido que se usa al recorrer el flujo normal.
+    ? (editingFromReview ? (values.phReg || '') : phRegValue)
+    : (activeField ? (values[activeField] || '') : '');
+
+  const goNext = () => {
+    setEditingFromReview(false);
+    setStep((s) => Math.min(s + 1, TOTAL_STEPS - 1));
+  };
+  const goBack = () => {
+    // Al retroceder manualmente se abandona la edición puntual: el flujo
+    // vuelve a avanzar paso a paso.
+    setEditingFromReview(false);
+    setStep((s) => Math.max(s - 1, 0));
+  };
+  const goToReview = () => {
+    setEditingFromReview(false);
+    setStep(TOTAL_STEPS - 1);
   };
 
-  const handleKeyPress = (key) => {
-    const field = mode === 'regulate' ? 'ph' : currentStep?.key;
-    if (!field) return;
-    const current = values[field];
-    if (key === 'backspace') { setValues((v) => ({ ...v, [field]: current.slice(0, -1) })); return; }
-    if (key === ',') {
-      if (current.includes(',')) return;
-      if (!current) { setValues((v) => ({ ...v, [field]: '0,' })); return; }
-      setValues((v) => ({ ...v, [field]: current + ',' })); return;
+  // Click en una card de medición del paso de revisión: se salta al paso de
+  // ese dato para editarlo. El campo arranca vacío (el numpad también) para
+  // que el primer dígito reemplace el valor anterior, y el próximo Enter
+  // vuelve directo a revisar.
+  const handleEditMetric = (key) => {
+    const index = STEPS.findIndex((s) => s.key === key);
+    if (index < 0) return;
+    setValues((v) => ({ ...v, [key]: '' }));
+    setEditingFromReview(true);
+    setStep(index + 1);
+  };
+
+  // Avance desde un paso de medición: si se llegó editando desde revisión,
+  // vuelve a revisar; si no, sigue el orden normal de las mediciones.
+  const goNextMeasurement = () => {
+    if (editingFromReview) {
+      goToReview();
+      return;
     }
-    if (current === '0' && key !== ',') { setValues((v) => ({ ...v, [field]: key })); return; }
-    if (current.includes(',')) { const decimals = current.split(',')[1]; if (decimals.length >= 2) return; }
-    setValues((v) => ({ ...v, [field]: current + key }));
+    goNext();
   };
 
-  const goNext = () => setStep((s) => Math.min(s + 1, TOTAL_STEPS - 1));
-  const goBack = () => setStep((s) => Math.max(s - 1, 0));
+  const { handleKeyPress } = useNumericKeypad({
+    // El teclado usa el valor propio del campo: en pH regulado arranca vacío
+    // aunque se muestre el pH por defecto, así el primer dígito lo reemplaza.
+    value: activeField ? (values[activeField] || '') : '',
+    onChange: (val) => {
+      if (activeField) setValues((v) => ({ ...v, [activeField]: val }));
+    },
+    active: !!activeField,
+    // El usuario sólo tipea dígitos: el formato ubica la coma según la
+    // medición (pH/pH regulado/EC 1 entera + 2 decimales, temp. 2 enteras +
+    // decimales).
+    mask: activeField ? (digits) => formatMeasurementDigits(digits, activeField) : null,
+  });
 
-  const allFieldsFilled = STEPS.every((s) => values[s.key] !== '');
+  const allFieldsFilled = STEPS.every((s) => (
+    s.key === 'phReg' ? phRegValue !== '' : values[s.key] !== ''
+  ));
   const hasPlants = selectedPlantIds.size > 0;
 
   const handleSubmitFull = async () => {
     if (!hasPlants || !allFieldsFilled || submittingRef.current) return;
     setSubmitting(true);
     submittingRef.current = true;
-    const snapshot = { values: { ...values }, notes, plantCount: selectedPlantIds.size, mode: 'full' };
+    const plantIds = [...selectedPlantIds];
+    const snapshot = {
+      values: { ...values, phReg: hasRegulation ? values.phReg : '' },
+      notes,
+      plantCount: plantIds.length,
+      // Se guardan los ids del lote: al actualizarse los datos, estas plantas
+      // pasan a "completas" y se sacan de la selección. "Cargar otro" necesita
+      // saber cuáles se acaban de cargar para elegir la siguiente.
+      plantIds,
+    };
     setSavedSnapshot(snapshot);
     try {
+      // PPM no se pide en el wizard: se deriva de la EC (x = EC × 500) y se
+      // sigue guardando para las KPI y los datos históricos.
+      const ecNumber = measurementToNumber(values.ec);
       const data = {
         date: customDate || logDate,
-        time: formatTime(now()),
-        ...(values.ph ? { ph: parseFloat(values.ph.replace(',', '.')) } : {}),
-        ...(values.ec ? { ec: parseFloat(values.ec.replace(',', '.')) } : {}),
-        ...(values.ppm ? { ppm: parseInt(values.ppm.replace(',', '.')) } : {}),
-        ...(values.waterTemp ? { waterTemp: parseInt(values.waterTemp.replace(',', '.')) } : {}),
+        ...(values.ph ? { ph: phNumber } : {}),
+        ...(hasRegulation ? { phReg: phRegNumber } : {}),
+        ...(ecNumber !== null ? { ec: ecNumber, ppm: Math.round(ecNumber * 500) } : {}),
+        ...(values.waterTemp ? { waterTemp: measurementToNumber(values.waterTemp) } : {}),
         notes: notes.trim() || '',
       };
-      for (const id of selectedPlantIds) {
-        // En RDWC, si esa planta ya tenía un log completo del día, se actualiza
-        // en vez de duplicarlo (protege el caso de estados mezclados).
+      const entries = plantIds.map((id) => {
+        // Un solo log por planta y fecha: si ya existe uno completo (por
+        // ejemplo, al cambiar la fecha en el paso de revisión) se actualiza
+        // en vez de duplicarlo.
         const plant = activePlants.find((p) => p.id === id);
-        const existing = isRdwcPlant(id) && plant?.logs
+        const existing = plant?.logs
           ? Object.entries(plant.logs).find(([, e]) =>
               e.date === data.date && e.ph !== undefined && e.ec !== undefined && e.ppm !== undefined
             )
           : null;
-        if (existing) {
-          await db.update(`plants/active/${id}/logs/${existing[0]}`, data);
-        } else {
-          await addPlantActivity(id, 'logs', data);
-        }
-      }
-    } catch (err) {
-      setSavedSnapshot(null);
-      setSnack('Error al guardar');
-    }
-    submittingRef.current = false;
-    setSubmitting(false);
-  };
 
-  const handleSubmitRegulate = async () => {
-    if (selectedPlantIds.size === 0 || !values.ph || submittingRef.current) return;
-    const snapshot = { values: { ...values }, plantCount: selectedPlantIds.size, mode: 'regulate' };
-    setSavedSnapshot(snapshot);
-    setSubmitting(true);
-    submittingRef.current = true;
-    try {
-      const t = formatTime(now());
-      const phReg = parseFloat(values.ph.replace(',', '.'));
-      for (const pid of selectedPlantIds) {
-        const plant = activePlants.find((p) => p.id === pid);
-        const logEntry = plant?.logs
-          ? Object.entries(plant.logs).find(([, e]) => e.date === logDate && e.ph !== undefined && e.ec !== undefined && e.ppm !== undefined)
-          : null;
-        if (logEntry) {
-          const [logKey] = logEntry;
-          await db.update(`plants/active/${pid}/logs/${logKey}`, { phReg, time: t });
-        }
-      }
+        return existing
+          ? { plantId: id, logKey: existing[0], data, existing: existing[1] }
+          : { plantId: id, data };
+      });
+
+      await savePlantLogs(entries);
     } catch (err) {
       setSavedSnapshot(null);
       setSnack('Error al guardar');
@@ -281,14 +372,27 @@ const LogPlantaWizard = () => {
   };
 
   const handleLoadAnother = () => {
+    // Continúa con la planta siguiente del mismo grupo, en orden numérico
+    // ascendente. Las que ya tienen el log del día (incluidas las que se
+    // acaban de guardar) quedan excluidas; si no hay siguiente, arranca sin
+    // selección para que el paso 1 muestre el panorama completo.
+    const completedIds = savedSnapshot?.plantIds?.length
+      ? savedSnapshot.plantIds
+      : [...selectedPlantIds];
+    const excludedIds = new Set([
+      ...groupC.map((p) => p.id),
+      ...completedIds,
+    ]);
+    const nextPlant = getNextPlantInGroup(scopedPlants, completedIds, excludedIds);
+    setSelectedPlantIds(nextPlant ? new Set([nextPlant.id]) : new Set());
     setStep(0);
-    setValues({ ph: '', ec: '', ppm: '', waterTemp: '' });
+    setEditingFromReview(false);
+    setValues({ ph: '', phReg: '', ec: '', waterTemp: '' });
     setNotes('');
     setSavedSnapshot(null);
-    // Arranca sin ninguna planta seleccionada: así el paso 1 muestra el
-    // panorama completo (con log / sin log / completas) y no queda sesgado
-    // al modo "regular pH" de la planta anterior.
-    setSelectedPlantIds(new Set());
+    // La fecha vuelve a hoy: el cambio del paso de revisión es sólo para el
+    // registro que se está por guardar.
+    setCustomDate(null);
   };
 
   const formatDisplay = (raw) => {
@@ -299,55 +403,54 @@ const LogPlantaWizard = () => {
     return parts[1] !== undefined ? `${int},${parts[1]}` : int;
   };
 
-  const showGroupA = activeGroup === null || activeGroup === 'a';
-  const showGroupB = activeGroup === null || activeGroup === 'b';
   const disabledIds = useMemo(() => new Set(groupC.map((p) => p.id)), [groupC]);
-
-  const currentPhFromLog = useMemo(() => {
-    if (mode !== 'regulate') return null;
-    const firstPlant = groupA.find((p) => selectedPlantIds.has(p.id));
-    if (!firstPlant?.logs) return null;
-    const log = Object.values(firstPlant.logs).find(
-      (e) => e.date === logDate && e.ph !== undefined && e.ec !== undefined && e.ppm !== undefined
-    );
-    return log?.ph ?? null;
-  }, [mode, groupA, selectedPlantIds, logDate]);
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting}
+      bare
+      onBack={!savedSnapshot && step > 0 ? goBack : undefined}
+      onClose={() => navigate(-1)}
+      onEnter={() => {
+        // En la pantalla de éxito, Enter equivale a "Cargar otro" (y evita
+        // reenviar el log que ya se guardó).
+        if (savedSnapshot) {
+          handleLoadAnother();
+          return;
+        }
+        if (isPlantStep) {
+          if (hasPlants) goNext();
+          return;
+        }
+        if (isLastStep) {
+          handleSubmitFull();
+          return;
+        }
+        if (editingFromReview) {
+          goToReview();
+          return;
+        }
+        if (activeField && activeFieldValue) goNext();
+      }}
+    >
       {savedSnapshot ? (
-        savedSnapshot.mode === 'regulate' ? (
-          <AnimatedSuccess color="#4CAF50" title="¡pH regulado!">
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              {savedSnapshot.plantCount > 1 ? `${savedSnapshot.plantCount} plantas` : '1 planta'}
-            </Typography>
-            <Chip label={`pH regulado ${savedSnapshot.values.ph}`} size="small" sx={{ fontWeight: 600 }} />
-            <Button variant="contained" size="large" onClick={handleLoadAnother}
-              sx={{ borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', bgcolor: '#4CAF50', '&:hover': { bgcolor: '#388E3C' }, mt: 3 }}>
-              Cargar otro
-            </Button>
-            <Button onClick={() => navigate(-1)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver</Button>
-          </AnimatedSuccess>
-        ) : (
-          <AnimatedSuccess color={theme.palette.primary.main} title="¡Log guardado!">
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              {savedSnapshot.plantCount > 1 ? `${savedSnapshot.plantCount} plantas` : '1 planta'}
-            </Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center', mb: 1 }}>
-              {savedSnapshot.values.ph && <Chip label={`pH ${savedSnapshot.values.ph}`} size="small" sx={{ fontWeight: 600 }} />}
-              {savedSnapshot.values.ec && <Chip label={`EC ${savedSnapshot.values.ec}`} size="small" sx={{ fontWeight: 600 }} />}
-              {savedSnapshot.values.ppm && <Chip label={`PPM ${savedSnapshot.values.ppm}`} size="small" sx={{ fontWeight: 600 }} />}
-              {savedSnapshot.values.waterTemp && <Chip label={`${savedSnapshot.values.waterTemp}°C`} size="small" sx={{ fontWeight: 600 }} />}
-            </Box>
-            {savedSnapshot.notes && <Typography variant="caption" color="text.disabled" sx={{ mb: 3, maxWidth: 280 }}>"{savedSnapshot.notes}"</Typography>}
-            <Button fullWidth variant="contained" size="large" onClick={handleLoadAnother}
-              sx={{ maxWidth: 320, borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', mt: savedSnapshot.notes ? 0 : 3 }}>
-              Cargar otro
-            </Button>
-            <Button onClick={() => navigate(-1)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver</Button>
-          </AnimatedSuccess>
-        )
+        <AnimatedSuccess color={theme.palette.primary.main} title="¡Log guardado!">
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {savedSnapshot.plantCount > 1 ? `${savedSnapshot.plantCount} plantas` : '1 planta'}
+          </Typography>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center', mb: 1 }}>
+            {savedSnapshot.values.ph && <Chip label={`pH ${savedSnapshot.values.ph}`} size="small" sx={{ fontWeight: 600 }} />}
+            {savedSnapshot.values.phReg && <Chip label={`pH regulado ${savedSnapshot.values.phReg}`} size="small" sx={{ fontWeight: 600 }} />}
+            {savedSnapshot.values.ec && <Chip label={`EC ${savedSnapshot.values.ec}`} size="small" sx={{ fontWeight: 600 }} />}
+            {savedSnapshot.values.waterTemp && <Chip label={`${savedSnapshot.values.waterTemp}°C`} size="small" sx={{ fontWeight: 600 }} />}
+          </Box>
+          {savedSnapshot.notes && <Typography variant="caption" color="text.disabled" sx={{ mb: 3, maxWidth: 280 }}>"{savedSnapshot.notes}"</Typography>}
+          <Button fullWidth variant="contained" size="large" onClick={handleLoadAnother}
+            sx={{ maxWidth: 320, borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', mt: savedSnapshot.notes ? 0 : 3 }}>
+            Cargar otro
+          </Button>
+          <Button onClick={() => navigate(-1)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver</Button>
+        </AnimatedSuccess>
       ) : (
         <>
       {/* Header */}
@@ -363,14 +466,7 @@ const LogPlantaWizard = () => {
         <IconButton onClick={() => navigate(-1)} size="small" sx={{ color: 'text.secondary' }}><CloseIcon /></IconButton>
       </Box>
 
-      {/* En el paso 1 todavía no se sabe si el flujo será log completo o sólo
-          regular pH: mostramos siempre 2 dots. Al avanzar se revela el total
-          real (2 o 6) según la planta elegida. */}
-      <WizardProgressDots
-        total={isPlantStep ? 2 : TOTAL_STEPS}
-        current={step}
-        color={mode === 'regulate' ? '#4CAF50' : undefined}
-      />
+      <WizardProgressDots total={TOTAL_STEPS} current={step} />
 
       {/* minHeight: 0 es necesario para que el scroll interno del paso 1
           funcione: sin esto el wrapper crece con el contenido (se nota cuando
@@ -389,76 +485,52 @@ const LogPlantaWizard = () => {
               </Typography>
             </AnimatedItem>
 
-            {isRdwc && originAmbiente && (
+            {groupB.length > 0 && (
               <AnimatedItem>
-                <Box
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 2,
-                    border: `1px solid ${alpha(theme.palette.primary.main, 0.25)}`,
-                    bgcolor: alpha(theme.palette.primary.main, 0.06),
-                  }}
-                >
-                  <Typography variant="caption" sx={{ fontWeight: 700, color: 'primary.main', display: 'block' }}>
-                    RDWC · AMBIENTE {originAmbiente.number}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Las {scopedPlants.length} plantas comparten la solución y se registran juntas.
-                    Tocá cualquier planta para seleccionar o destildar todo el sistema.
-                  </Typography>
+                <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary', mb: 1, display: 'block' }}>
+                  SIN LOG — cargar nuevo
+                </Typography>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                  {ambienteSections.map((section) => section.sinLog.length > 0 && (
+                    <Box key={section.key || '__sin_ambiente__'}>
+                      <AmbienteLabel number={section.number} rdwc={section.rdwc} />
+                      <PlantMultiSelect
+                        plants={section.sinLog}
+                        selectedIds={selectedPlantIds}
+                        onToggle={togglePlant}
+                        disabledIds={disabledIds}
+                        rdwcGroups={rdwcGroups}
+                        onToggleGroup={handleToggleGroup}
+                      />
+                    </Box>
+                  ))}
                 </Box>
-              </AnimatedItem>
-            )}
-
-            {showGroupB && groupB.length > 0 && (
-              <AnimatedItem>
-                <Typography variant="caption" sx={{ fontWeight: 600, color: activeGroup === 'b' ? theme.palette.primary.main : 'text.secondary', mb: 0.5, display: 'block' }}>
-                  {activeGroup === 'b' ? 'SIN LOG' : 'SIN LOG — cargar nuevo'}
-                </Typography>
-                <PlantMultiSelect
-                  plants={groupB}
-                  selectedIds={selectedPlantIds}
-                  onToggle={togglePlant}
-                  disabledIds={disabledIds}
-                  rdwcGroups={rdwcGroups}
-                  onToggleGroup={handleToggleGroup}
-                />
-              </AnimatedItem>
-            )}
-
-            {showGroupA && groupA.length > 0 && (
-              <AnimatedItem>
-                <Typography variant="caption" sx={{ fontWeight: 600, color: '#4CAF50', mb: 0.5, mt: showGroupB ? 2 : 0, display: 'block' }}>
-                  {activeGroup === 'a' ? 'CON LOG DEL DÍA' : 'CON LOG — regular pH'}
-                </Typography>
-                <PlantMultiSelect
-                  plants={groupA}
-                  selectedIds={selectedPlantIds}
-                  onToggle={togglePlant}
-                  color="#4CAF50"
-                  disabledIds={disabledIds}
-                  rdwcGroups={rdwcGroups}
-                  onToggleGroup={handleToggleGroup}
-                />
               </AnimatedItem>
             )}
 
             {groupC.length > 0 && (
               <AnimatedItem>
-                <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.disabled', mb: 0.5, mt: 2, display: 'block' }}>
-                  COMPLETAS · YA REGULADAS
+                <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.disabled', mb: 1, display: 'block' }}>
+                  COMPLETAS · YA REGISTRADAS
                 </Typography>
-                <PlantMultiSelect
-                  plants={groupC}
-                  selectedIds={new Set()}
-                  onToggle={() => {}}
-                  disabledIds={disabledIds}
-                  rdwcGroups={rdwcGroups}
-                />
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                  {ambienteSections.map((section) => section.completas.length > 0 && (
+                    <Box key={section.key || '__sin_ambiente__'}>
+                      <AmbienteLabel number={section.number} rdwc={section.rdwc} />
+                      <PlantMultiSelect
+                        plants={section.completas}
+                        selectedIds={new Set()}
+                        onToggle={() => {}}
+                        disabledIds={disabledIds}
+                        rdwcGroups={rdwcGroups}
+                      />
+                    </Box>
+                  ))}
+                </Box>
               </AnimatedItem>
             )}
 
-            {(groupA.length === 0 && groupB.length === 0 && groupC.length === 0 && scopedPlants.length > 0) && (
+            {ambienteSections.length === 0 && (
               <AnimatedItem>
                 <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 4 }}>
                   No hay plantas activas
@@ -477,62 +549,8 @@ const LogPlantaWizard = () => {
         </>
       )}
 
-      {/* Mode 'regulate': single pH regulation step */}
-      {!isPlantStep && mode === 'regulate' && (
-        <AnimatedGroup sx={{ flex: 1, overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <AnimatedItem sx={{ flex: 1, display: 'flex' }}>
-            <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', px: 3 }}>
-              {currentPhFromLog !== null && (
-                <Box sx={{ mb: 2, textAlign: 'center' }}>
-                  <Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 1, color: 'text.secondary' }}>
-                    PH ACTUAL
-                  </Typography>
-                  <Typography variant="h4" sx={{ fontWeight: 700, color: '#4CAF50' }}>
-                    {currentPhFromLog}
-                  </Typography>
-                </Box>
-              )}
-              <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1.5, color: 'text.secondary' }}>
-                pH REGULADO
-              </Typography>
-              <Typography variant="h2" sx={{
-                fontWeight: 700, color: '#4CAF50', mt: 1, mb: 0.5,
-                fontSize: { xs: '3.5rem', sm: '4.5rem' }, textAlign: 'center',
-              }}>
-                {values.ph ? formatDisplay(values.ph) : '-'}
-              </Typography>
-              <Typography variant="caption" color="text.disabled">
-                Medí el pH después de regular
-              </Typography>
-            </Box>
-          </AnimatedItem>
-
-          <AnimatedItem>
-            <Box sx={{ px: 3, pb: 2 }}>
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'].map((key) => (
-                  <Button key={key} fullWidth onClick={() => handleKeyPress(key)}
-                    sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
-                    {key === 'backspace' ? <BackspaceIcon /> : key}
-                  </Button>
-                ))}
-              </Box>
-            </Box>
-          </AnimatedItem>
-
-          <AnimatedItem>
-            <Box sx={{ px: 3, pb: 3 }}>
-              <Button fullWidth variant="contained" disabled={!values.ph || submitting} onClick={handleSubmitRegulate}
-                sx={{ borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem', bgcolor: '#4CAF50', '&:hover': { bgcolor: '#388E3C' } }}>
-                {submitting ? 'Guardando...' : `Guardar pH${selectedPlantIds.size > 1 ? ` (${selectedPlantIds.size})` : ''}`}
-              </Button>
-            </Box>
-          </AnimatedItem>
-        </AnimatedGroup>
-      )}
-
-      {/* Mode 'full': Steps 1-4 (measurements) */}
-      {!isPlantStep && !isLastStep && mode !== 'regulate' && currentStep && (
+      {/* Steps 1-5 (mediciones) */}
+      {!isPlantStep && !isLastStep && currentStep && (
         <AnimatedGroup sx={{ flex: 1, overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <AnimatedItem sx={{ flex: 1, display: 'flex' }}>
             <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', px: 3 }}>
@@ -540,10 +558,12 @@ const LogPlantaWizard = () => {
                 {currentStep.label}
               </Typography>
               <Typography variant="h2" sx={{
-                fontWeight: 700, color: theme.palette.primary.main, mt: 1, mb: 0.5,
+                fontWeight: 700,
+                color: currentStep.key === 'phReg' ? '#4CAF50' : theme.palette.primary.main,
+                mt: 1, mb: 0.5,
                 fontSize: { xs: '3rem', sm: '4rem' }, textAlign: 'center',
               }}>
-                {values[currentStep.key] ? formatDisplay(values[currentStep.key]) : '-'}
+                {activeFieldValue ? formatDisplay(activeFieldValue) : '-'}
               </Typography>
               {currentStep.unit && (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
@@ -559,11 +579,15 @@ const LogPlantaWizard = () => {
           <AnimatedItem>
             <Box sx={{ px: 3, pb: 2 }}>
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'].map((key) => (
-                  <Button key={key} fullWidth onClick={() => handleKeyPress(key)}
-                    sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
-                    {key === 'backspace' ? <BackspaceIcon /> : key}
-                  </Button>
+                {NUMPAD_KEYS.map((key) => (
+                  key === null ? (
+                    <Box key="numpad-empty" />
+                  ) : (
+                    <Button key={key} fullWidth onClick={() => handleKeyPress(key)}
+                      sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
+                      {key === 'backspace' ? <BackspaceIcon /> : key}
+                    </Button>
+                  )
                 ))}
               </Box>
             </Box>
@@ -571,7 +595,7 @@ const LogPlantaWizard = () => {
 
           <AnimatedItem>
             <Box sx={{ px: 3, pb: 3 }}>
-              <Button fullWidth variant="contained" onClick={goNext}
+              <Button fullWidth variant="contained" onClick={goNextMeasurement}
                 sx={{ borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem' }}>
                 Siguiente →
               </Button>
@@ -580,70 +604,124 @@ const LogPlantaWizard = () => {
         </AnimatedGroup>
       )}
 
-      {/* Mode 'full': Step 5 (Review) */}
-      {isLastStep && mode !== 'regulate' && (
-        <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0, px: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Revisar</Typography>
+      {/* Step 6 (Review) */}
+      {isLastStep && (
+        <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0, px: 3 }}>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pb: 2 }}>
+            <AnimatedItem>
+              <ReviewHeader />
+            </AnimatedItem>
 
-          {selectedPlants.length > 0 && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-              {selectedPlants.map((p) => (
-                <Chip
-                  key={p.id}
-                  label={p.name}
-                  icon={React.createElement(STAGE_ICONS[p.etapa] || SpaIcon)}
+            {/* Plantas afectadas */}
+            <AnimatedItem>
+              <ReviewSection
+                label={`PLANTAS · ${selectedPlants.length}`}
+                action={(
+                  <Button
+                    size="small"
+                    onClick={() => setStep(0)}
+                    sx={{ textTransform: 'none', fontWeight: 600, py: 0, minWidth: 0, color: 'text.secondary' }}
+                  >
+                    Cambiar
+                  </Button>
+                )}
+              >
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {selectedPlants.map((p) => (
+                    <Chip
+                      key={p.id}
+                      label={p.name}
+                      icon={React.createElement(STAGE_ICONS[p.etapa] || SpaIcon)}
+                      size="small"
+                      sx={{
+                        bgcolor: alpha(STAGE_COLORS[p.etapa] || theme.palette.primary.main, 0.1),
+                        color: STAGE_COLORS[p.etapa] || theme.palette.primary.main,
+                        fontWeight: 600,
+                        '& .MuiChip-icon': { color: STAGE_COLORS[p.etapa] || theme.palette.primary.main },
+                      }}
+                    />
+                  ))}
+                </Box>
+              </ReviewSection>
+            </AnimatedItem>
+
+            {/* Fecha editable: control full-width, sin labels visibles */}
+            <AnimatedItem>
+              <DatePicker
+                value={displayDateToDate(customDate || logDate)}
+                onChange={(date) => {
+                  if (date) {
+                    const dd = String(date.getDate()).padStart(2, '0');
+                    const mm = String(date.getMonth() + 1).padStart(2, '0');
+                    const yy = date.getFullYear();
+                    setCustomDate(`${dd}/${mm}/${yy}`);
+                  }
+                }}
+                slotProps={{
+                  textField: {
+                    fullWidth: true,
+                    size: 'small',
+                    inputProps: { 'aria-label': 'Fecha del registro' },
+                    sx: { '& .MuiOutlinedInput-root': { borderRadius: 999 } },
+                  },
+                }}
+              />
+            </AnimatedItem>
+
+            {/* Medición: solo el valor, con el mismo lenguaje visual (tiles +
+                colores) que el detalle de la planta. */}
+            <AnimatedItem>
+              <ReviewSection
+                label="MEDICIÓN"
+                action={(
+                  <Typography variant="caption" color="text.disabled">
+                    Tocá un dato para editarlo
+                  </Typography>
+                )}
+              >
+                <ReviewStatGrid>
+                  {STEPS.map((s) => {
+                    const raw = s.key === 'phReg'
+                      ? (hasRegulation ? values.phReg : '')
+                      : values[s.key];
+                    if (!raw) return null;
+                    return (
+                      <ReviewStat
+                        key={s.key}
+                        label={s.label}
+                        value={formatDisplay(raw)}
+                        color={METRIC_COLORS[s.key] || theme.palette.primary.main}
+                        onClick={() => handleEditMetric(s.key)}
+                        ariaLabel={`Editar ${s.label}`}
+                      />
+                    );
+                  })}
+                </ReviewStatGrid>
+              </ReviewSection>
+            </AnimatedItem>
+
+            {/* Nota opcional */}
+            <AnimatedItem>
+              <ReviewSection label="NOTA (OPCIONAL)">
+                <TextField
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  fullWidth
+                  multiline
+                  minRows={1}
+                  maxRows={4}
                   size="small"
-                  sx={{
-                    bgcolor: alpha(STAGE_COLORS[p.etapa] || theme.palette.primary.main, 0.1),
-                    color: STAGE_COLORS[p.etapa] || theme.palette.primary.main,
-                    fontWeight: 600,
-                    '& .MuiChip-icon': { color: STAGE_COLORS[p.etapa] || theme.palette.primary.main },
-                  }}
+                  placeholder="Ej: Cambié la solución, agregué Bio Grow..."
+                  inputProps={{ 'aria-label': 'Nota' }}
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
                 />
-              ))}
-            </Box>
-          )}
-
-          <ReviewCard>
-            <ReviewRow label="Fecha">
-              <Box sx={{ maxWidth: 160 }}>
-                <DatePicker
-                  value={customDate ? (() => { const [d, m, y] = customDate.split('/'); return new Date(+y, +m - 1, +d); })() : (() => { const [d, m, y] = logDate.split('/'); return new Date(+y, +m - 1, +d); })()}
-                  onChange={(date) => {
-                    if (date) {
-                      const dd = String(date.getDate()).padStart(2, '0');
-                      const mm = String(date.getMonth() + 1).padStart(2, '0');
-                      const yy = date.getFullYear();
-                      setCustomDate(`${dd}/${mm}/${yy}`);
-                    }
-                  }}
-                  slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
-                />
-              </Box>
-            </ReviewRow>
-            {STEPS.map((s) => {
-              const raw = values[s.key];
-              if (!raw) return null;
-              return (
-                <ReviewRow key={s.key} label={s.label} value={`${formatDisplay(raw)}${s.unit ? ` ${s.unit}` : ''}`} />
-              );
-            })}
-          </ReviewCard>
-
-          <TextField
-            label="Nota (opcional)"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            fullWidth
-            multiline
-            rows={2}
-            placeholder="Ej: Cambié la solución, agregué Bio Grow..."
-            sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
-          />
+              </ReviewSection>
+            </AnimatedItem>
+          </AnimatedGroup>
         </Box>
       )}
 
-      {isLastStep && mode !== 'regulate' && (
+      {isLastStep && (
         <Box sx={{ px: 3, pb: 3, pt: 1, borderTop: `1px solid ${theme.palette.divider}` }}>
           <Button fullWidth variant="contained" disabled={!hasPlants || !allFieldsFilled || submitting} onClick={handleSubmitFull}
             sx={{ borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem' }}>
@@ -661,7 +739,7 @@ const LogPlantaWizard = () => {
       </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

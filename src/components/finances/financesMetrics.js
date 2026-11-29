@@ -1,5 +1,7 @@
 // Cálculos compartidos por la vista mobile y la desktop de Finanzas.
 
+import { getMonthTotals } from '../../domain/finances/aggregate';
+
 const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
 
 const todayIfCurrent = (year, month) => {
@@ -14,11 +16,7 @@ export const getMonthTotal = (monthlyData) =>
     : 0;
 
 export const getMonthTransactionCount = (monthlyData) =>
-  monthlyData?.data
-    ? monthlyData.data.filter(
-        (t) => !t.hiddenFromList && !t.excludeFromTotal && !t.isFutureTransaction
-      ).length
-    : 0;
+  monthlyData?.data ? getMonthTotals(monthlyData).count : 0;
 
 /**
  * KPIs del mes: total, USD, transacciones, promedio diario, variación vs mes
@@ -35,7 +33,7 @@ export const getMonthKpis = ({
 }) => {
   const isExpense = dataType === 'expenses';
   const total = getMonthTotal(monthlyData);
-  const totalUSD = total / (dollarRate?.venta || 1);
+  const totalUSD = monthlyData?.totalUSD ?? total / (dollarRate?.venta || 1);
   const txCount = getMonthTransactionCount(monthlyData);
 
   const days = Math.max(1, todayIfCurrent(selectedYear, selectedMonth));
@@ -57,13 +55,13 @@ export const getMonthKpis = ({
     const pY = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
     const pMonthData = userData?.finances?.[dataType]?.[pY]?.months?.[pM];
     if (pMonthData?.data && Array.isArray(pMonthData.data)) {
-      prevAmount = pMonthData.data
-        .filter((tx) => {
-          if (!tx.date || tx.excludeFromTotal) return false;
-          const parts = tx.date.split('/').map(Number);
-          return parts.length === 3 && parts[0] <= dayOfMonth;
-        })
-        .reduce((s, tx) => s + (tx.amount || 0) - (tx.refundAmount || 0), 0);
+      // Mismo día del mes anterior, para comparar manzanas con manzanas.
+      const previousMonthDay = new Date(pY, pM - 1, dayOfMonth);
+      previousMonthDay.setHours(0, 0, 0, 0);
+      prevAmount = getMonthTotals(pMonthData, {
+        fallbackRate: dollarRate?.venta,
+        today: previousMonthDay,
+      }).ars;
     }
   }
 

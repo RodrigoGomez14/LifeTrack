@@ -13,13 +13,13 @@ import BugReportIcon from '@mui/icons-material/BugReport';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import Layout from '../../components/layout/Layout';
-import { useStore } from '../../store';
+import { paths } from '../../navigation/paths';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
 import {
   setPlanNutrient, removePlanNutrient, setPlanParam, removeNutriente, reorderNutrientes,
 } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, DashedAddCard, GhostStatCard, PageContainer } from '../../design-system';
-import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
+import { AnimatedGroup, AnimatedItem, DashedAddCard, PageContainer } from '../../design-system';
 import CronogramaTable from '../../components/plants/CronogramaTable';
 import { sortNutrientsByOrder } from '../../components/plants/plantsHelpers';
 import { useReorder } from '../../components/plants/useReorder';
@@ -47,9 +47,11 @@ const getEntries = (aditives, key) => {
 };
 
 // Card mobile de nutriente. Igual que la tabla, sólo se arrastra desde el handle.
-const NutrientMobileCard = ({ nutrient, accent }) => {
+const NutrientMobileCard = ({ nutrient, accent, onDelete }) => {
   const theme = useTheme();
   const controls = useDragControls();
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  const dosisCount = nutrient.dosis?.length || 0;
 
   return (
     <Reorder.Item
@@ -62,24 +64,48 @@ const NutrientMobileCard = ({ nutrient, accent }) => {
     >
       <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}` }}>
         <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          <Avatar sx={{ width: 40, height: 40, bgcolor: alpha(accent, 0.12), color: accent }}>
+          <Avatar sx={{ width: 42, height: 42, bgcolor: alpha(accent, 0.12), color: accent }}>
             <ScienceIcon fontSize="small" />
           </Avatar>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{nutrient.name}</Typography>
-            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+            <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.9rem' }} noWrap>{nutrient.name}</Typography>
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontSize: 11.5 }}>
               {nutrient.brand || 'Nutriente'}
+              {nutrient.foliar ? ' · Foliar' : ''}
+              {dosisCount > 0 ? ` · ${dosisCount} dosis` : ''}
             </Typography>
           </Box>
           <IconButton
             size="small"
+            aria-label={`Opciones de ${nutrient.name}`}
+            onClick={(e) => setMenuAnchor(e.currentTarget)}
+            sx={{ color: 'text.secondary', width: 40, height: 40 }}
+          >
+            <MoreVertIcon fontSize="small" />
+          </IconButton>
+          <IconButton
+            size="small"
             aria-label={`Reordenar ${nutrient.name}`}
             onPointerDown={(e) => controls.start(e)}
-            sx={{ color: 'text.disabled', cursor: 'grab', touchAction: 'none', '&:active': { cursor: 'grabbing' } }}
+            sx={{ color: 'text.disabled', cursor: 'grab', touchAction: 'none', width: 40, height: 40, '&:active': { cursor: 'grabbing' } }}
           >
             <DragIndicatorIcon fontSize="small" />
           </IconButton>
         </Box>
+        <Menu
+          anchorEl={menuAnchor}
+          open={!!menuAnchor}
+          onClose={() => setMenuAnchor(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        >
+          <MenuItem
+            onClick={() => { setMenuAnchor(null); onDelete?.(nutrient.id); }}
+            sx={{ color: 'error.main', py: 1.25 }}
+          >
+            Eliminar de la biblioteca
+          </MenuItem>
+        </Menu>
       </Card>
     </Reorder.Item>
   );
@@ -105,10 +131,10 @@ const DoseChip = ({ value, unit, sub, color }) => (
     <Typography variant="body2" sx={{ fontWeight: 700, color, fontSize: '0.95rem', lineHeight: 1.15 }}>
       {value}
     </Typography>
-    <Typography variant="caption" sx={{ display: 'block', color, opacity: 0.7, fontSize: '0.55rem', lineHeight: 1.1 }}>
+    <Typography variant="caption" sx={{ display: 'block', color, opacity: 0.7, fontSize: 9.5, lineHeight: 1.1 }}>
       {unit}
     </Typography>
-    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.6rem', lineHeight: 1.2, mt: 0.25 }}>
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: 10, lineHeight: 1.2, mt: 0.25 }}>
       {sub}
     </Typography>
   </Box>
@@ -121,7 +147,7 @@ const DoseGroup = ({ title, color, doses, getSub }) => {
       <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color, display: 'block', mb: 0.75 }}>
         {title}
       </Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(58px, 1fr))', gap: 0.75 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(64px, 1fr))', gap: 0.75 }}>
         {doses.map((d, i) => (
           <DoseChip key={i} value={d.quantity} unit="ml/l" sub={getSub(d)} color={color} />
         ))}
@@ -133,7 +159,7 @@ const DoseGroup = ({ title, color, doses, getSub }) => {
 const Nutrientes = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('plants');
   const isDesktop = useIsDesktop();
   const [tab, setTab] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
@@ -166,7 +192,9 @@ const Nutrientes = () => {
   const handleSetParam = (etapa, semana, field, value) => setPlanParam(etapa, semana, field, value);
   const handleDeleteNutrient = (id) => {
     if (!window.confirm('¿Quitar este nutriente de la biblioteca? El plan quedará sin esta fila.')) return;
-    removeNutriente(id);
+    removeNutriente(id).catch(() => {
+      window.alert('No se pudo quitar el nutriente. Reintentá.');
+    });
   };
 
   const EmptyState = ({ label }) => (
@@ -184,28 +212,18 @@ const Nutrientes = () => {
   );
 
   return (
-    <Layout title="Nutrientes & Insecticidas">
+    <Layout>
       <PageContainer wide sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Tabs
           value={tab}
           onChange={(e, v) => { setTab(v); setExpandedId(null); }}
           variant="fullWidth"
-          sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 600, fontSize: '0.85rem', gap: 1 } }}
+          sx={{ minHeight: 44, '& .MuiTab-root': { minHeight: 44, textTransform: 'none', fontWeight: 600, fontSize: '0.85rem', gap: 1 } }}
         >
           {TABS.map((t) => (
             <Tab key={t.key} icon={t.icon} iconPosition="start" label={t.label} />
           ))}
         </Tabs>
-
-        {/* Resumen ghost */}
-        <AnimatedGroup sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, maxWidth: PAGE_MAX_WIDTH, width: '100%', mx: 'auto' }}>
-          <AnimatedItem>
-            <GhostStatCard icon={ScienceIcon} label="NUTRIENTES" value={nutrientes.length} color="success" />
-          </AnimatedItem>
-          <AnimatedItem>
-            <GhostStatCard icon={BugReportIcon} label="INSECTICIDAS" value={insecticidas.length} color="warning" />
-          </AnimatedItem>
-        </AnimatedGroup>
 
         {/* ── Nutrientes ── */}
         {isNutrienteTab && (
@@ -215,7 +233,7 @@ const Nutrientes = () => {
               plan={plan}
               onSetNutrient={handleSetNutrient}
               onSetParam={handleSetParam}
-              onAddNutrient={() => navigate('/CrearNutriente')}
+              onAddNutrient={() => navigate(paths.nutrientNew)}
               onDeleteNutrient={handleDeleteNutrient}
               onReorderNutrients={handleReorderNutrients}
             />
@@ -232,7 +250,7 @@ const Nutrientes = () => {
                   style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }}
                 >
                   {orderedNutrientes.map((n) => (
-                    <NutrientMobileCard key={n.id} nutrient={n} accent={accent} />
+                    <NutrientMobileCard key={n.id} nutrient={n} accent={accent} onDelete={handleDeleteNutrient} />
                   ))}
                 </Reorder.Group>
               )}
@@ -240,7 +258,7 @@ const Nutrientes = () => {
                 <DashedAddCard
                   label="Nuevo nutriente"
                   desc="Se agrega a la biblioteca"
-                  onClick={() => navigate('/CrearNutriente')}
+                  onClick={() => navigate(paths.nutrientNew)}
                 />
               </AnimatedItem>
             </>
@@ -321,7 +339,7 @@ const Nutrientes = () => {
               <DashedAddCard
                 label="Nuevo insecticida"
                 desc="Registrá un insecticida y sus dosis"
-                onClick={() => navigate('/crearInsecticida')}
+                onClick={() => navigate(paths.insecticideNew)}
               />
             </AnimatedItem>
           </>
@@ -334,7 +352,7 @@ const Nutrientes = () => {
           anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
           transformOrigin={{ vertical: 'top', horizontal: 'right' }}
         >
-          <MenuItem onClick={() => { setMenuAnchor(null); menuEntryId && navigate(`/CrearDosis?id=${menuEntryId}&type=insecticidas`); }}>
+          <MenuItem onClick={() => { setMenuAnchor(null); menuEntryId && navigate(paths.doseNew(menuEntryId)); }}>
             Agregar dosis
           </MenuItem>
         </Menu>

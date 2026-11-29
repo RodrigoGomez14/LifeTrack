@@ -1,22 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, Typography, IconButton, Snackbar, Alert, Button,
+  Box, Typography, IconButton, Snackbar, Alert, Button, Chip,
 } from '@mui/material';
-import { useTheme } from '@mui/material/styles';
+import { useTheme, alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
-import { addPlantActivity, setPlantPotVolume } from '../../services/plants';
-import { checkSearch, getDate } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addTransplantActivities } from '../../services/plants';
+import { getDate } from '../../utils';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import { getAmbientPlants } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat, ReviewDateRow } from '../../design-system';
 
 const COLOR = '#9C27B0';
 const STEPS = 2;
@@ -32,30 +33,29 @@ const formatDate = (date) => {
 const NuevoTransplante = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
-  const dateParam = new URLSearchParams(location.search).get('date') || '';
+  const plantId = searchParams.get('plantId') || '';
 
   const [step, setStep] = useState(0);
   const [selectedPlantIds, setSelectedPlantIds] = useState(new Set(plantId ? [plantId] : []));
-  const [transplantDate, setTransplantDate] = useState(() => {
-    if (dateParam) {
-      const [d, m, y] = dateParam.split('/');
-      return new Date(+y, +m - 1, +d);
-    }
-    return new Date();
-  });
+  // La fecha arranca en hoy aunque el wizard se abra desde un día histórico.
+  // Sólo se puede cambiar en el paso de revisión.
+  const [transplantDate, setTransplantDate] = useState(() => new Date());
   const [submitting, setSubmitting] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
 
-  const activePlants = userData?.plants?.active
-    ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
-    : [];
+  const activePlants = useMemo(
+    () => (userData?.plants?.active
+      ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
+      : []),
+    [userData?.plants?.active]
+  );
 
   const filteredPlants = useMemo(() => getAmbientPlants(activePlants, plantId), [activePlants, plantId]);
+  const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
   const goNext = () => setStep(1);
   const goBack = () => setStep(0);
@@ -80,14 +80,15 @@ const NuevoTransplante = () => {
     try {
       const date = formatDate(transplantDate) || getDate();
       const vol = 3;
-      const promises = [];
-      for (const id of selectedPlantIds) {
+      const entries = Array.from(selectedPlantIds).map((id) => {
         const currentPlant = activePlants.find((p) => p.id === id);
-        const previousPot = currentPlant?.potVolume || 0;
-        promises.push(addPlantActivity(id, 'transplants', { date, previousPot, newPot: vol }));
-        promises.push(setPlantPotVolume(id, vol));
-      }
-      await Promise.all(promises);
+        return {
+          plantId: id,
+          data: { date, previousPot: currentPlant?.potVolume || 0, newPot: vol },
+        };
+      });
+
+      await addTransplantActivities(entries, vol);
       setSavedSnapshot({ plantCount: selectedPlantIds.size });
     } catch {
       setSnack('Error al guardar');
@@ -122,7 +123,10 @@ const NuevoTransplante = () => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step === 0) { if (selectedPlantIds.size) goNext(); }
+      else if (canSubmit) handleSubmit();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -146,13 +150,27 @@ const NuevoTransplante = () => {
         )}
 
         {step === 1 && (
-          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography></AnimatedItem>
-            <AnimatedItem><ReviewCard color={COLOR}>
-              <ReviewRow label="Plantas" value={selectedPlantIds.size} />
-              <ReviewRow label="Nueva maceta" value="3L" />
-              <ReviewRow label="Fecha">
-                <Box sx={{ maxWidth: 160 }}>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <AnimatedItem><ReviewHeader title="Confirmar" /></AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {selectedPlants.map((p) => (
+                    <Chip
+                      key={p.id}
+                      label={p.name}
+                      size="small"
+                      sx={{ bgcolor: alpha(COLOR, 0.1), color: COLOR, fontWeight: 600 }}
+                    />
+                  ))}
+                </Box>
+              </ReviewSection>
+            </AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label="FECHA">
+                <ReviewDateRow>
                   <DatePicker
                     value={transplantDate}
                     onChange={(date) => date && setTransplantDate(date)}
@@ -163,9 +181,15 @@ const NuevoTransplante = () => {
                       },
                     }}
                   />
-                </Box>
-              </ReviewRow>
-            </ReviewCard></AnimatedItem>
+                </ReviewDateRow>
+              </ReviewSection>
+            </AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label="NUEVA MACETA">
+                <ReviewStat label="Volumen" value="3 L" color={COLOR} />
+              </ReviewSection>
+            </AnimatedItem>
           </AnimatedGroup>
         )}
       </Box>
@@ -181,7 +205,7 @@ const NuevoTransplante = () => {
       </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

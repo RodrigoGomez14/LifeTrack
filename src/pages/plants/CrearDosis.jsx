@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
   Box, Typography, IconButton, Button, Grid,
   alpha, Snackbar, Alert, Card, Avatar, Checkbox,
@@ -14,11 +15,15 @@ import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import GppBadOutlinedIcon from '@mui/icons-material/GppBadOutlined';
 import WaterDropOutlinedIcon from '@mui/icons-material/WaterDropOutlined';
 import YardOutlinedIcon from '@mui/icons-material/YardOutlined';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { addAditiveDosis, updateAditiveDosis, removeAditiveDosis } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import { selectableProps } from '../../utils/keyboard';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat, ReviewInfoList, ReviewInfoRow } from '../../design-system';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
+import { SAFE_AREA_TOP } from '../../design-system/layoutTokens';
 
 const ADITIVO_COLORS = { Insecticida: '#FF5722', Suplemento: '#7C4DFF' };
 
@@ -39,7 +44,12 @@ const keypadKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'back
 const ChoiceRow = ({ avatar, color, title, subtitle, loaded, selected, onClick, onEdit }) => (
   <Card
     variant="outlined"
-    onClick={loaded ? onEdit : onClick}
+    {...selectableProps({
+      role: 'radio',
+      selected,
+      onActivate: loaded ? onEdit : onClick,
+      label: title,
+    })}
     sx={{
       display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, mb: 1, borderRadius: 2,
       cursor: 'pointer',
@@ -61,7 +71,7 @@ const ChoiceRow = ({ avatar, color, title, subtitle, loaded, selected, onClick, 
         <EditIcon sx={{ fontSize: 16, color }} />
       </Box>
     ) : (
-      <Checkbox checked={!!selected} sx={{ color: selected ? color : 'text.disabled', '&.Mui-checked': { color } }} />
+      <Checkbox checked={!!selected} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: selected ? color : 'text.disabled', '&.Mui-checked': { color } }} />
     )}
   </Card>
 );
@@ -70,10 +80,10 @@ const CrearDosis = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('plants');
 
   const params = new URLSearchParams(location.search);
-  const itemId = params.get('id') || '';
+  const itemId = params.get('entryId') || '';
   const category = params.get('type') || 'insecticidas';
 
   const item = useMemo(() => {
@@ -118,20 +128,14 @@ const CrearDosis = () => {
     setStep((s) => Math.max(s - 1, 0));
   };
 
-  const handleKeyPress = (key) => {
-    if (key === 'backspace') { setAmountStr((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (amountStr.includes(',')) return;
-      if (!amountStr) { setAmountStr('0,'); return; }
-      setAmountStr(amountStr + ','); return;
-    }
-    if (amountStr === '0' && key !== ',') { setAmountStr(key); return; }
-    if (amountStr.includes(',')) { const d = amountStr.split(',')[1]; if (d.length >= 2) return; }
-    setAmountStr(amountStr + key);
-  };
-
   const parsedAmount = amountStr ? parseFloat(amountStr.replace(',', '.')) || 0 : 0;
   const displayAmount = amountStr || '0';
+
+  const { handleKeyPress } = useNumericKeypad({
+    value: amountStr,
+    onChange: setAmountStr,
+    active: step === 2,
+  });
 
   const startEdit = (existing) => {
     setEditKey(existing._key);
@@ -183,7 +187,7 @@ const CrearDosis = () => {
 
   if (!item && !savedSnapshot) {
     return (
-      <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+      <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal, pt: SAFE_AREA_TOP }}>
         <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
           <IconButton onClick={() => navigate(-1)} size="small"><ArrowBackIcon /></IconButton>
           <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'center' }}>Agregar Dosis</Typography>
@@ -208,7 +212,7 @@ const CrearDosis = () => {
           sx={{ maxWidth: 320, bgcolor: color, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { opacity: 0.9 } }}>
           Cargar otra
         </Button>
-        <Button onClick={() => navigate('/nutrientes')} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Nutrientes</Button>
+        <Button onClick={() => navigate(paths.nutrients)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver a Nutrientes</Button>
       </AnimatedSuccess>
     );
   };
@@ -254,7 +258,7 @@ const CrearDosis = () => {
   const aplicacionOptions = APLICACION_TYPES.map((t) => ({ ...t, existing: existingDosis[t.key] }));
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : (step === 2 && parsedAmount > 0 ? goNext : (step === 3 ? handleSubmit : undefined))}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -322,16 +326,39 @@ const CrearDosis = () => {
 
             {step === 3 && (
               <Box sx={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
-                <AnimatedGroup sx={{ flex: 1, overflow: 'auto', px: 3, pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography></AnimatedItem>
+                <AnimatedGroup sx={{ flex: 1, overflow: 'auto', px: 3, pt: 2, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+                  <AnimatedItem><ReviewHeader title="Confirmar" /></AnimatedItem>
+
                   <AnimatedItem>
-                    <ReviewCard color={accentColor}>
-                      <ReviewRow label={item?.type || 'Aditivo'} value={item?.name} />
-                      <ReviewRow label="Tipo" color={accentColor}>{aplicacion}</ReviewRow>
-                      <ReviewRow label="Forma" value={forma} />
-                      <ReviewRow label="Dosis" color={accentColor}>{`${parsedAmount} Ml/L`}</ReviewRow>
-                    </ReviewCard>
+                    <ReviewSection label="ADITIVO">
+                      <ReviewInfoList>
+                        <ReviewInfoRow label="Nombre" value={item?.name || '—'} />
+                        <ReviewInfoRow label="Tipo" value={item?.type || 'Aditivo'} />
+                      </ReviewInfoList>
+                    </ReviewSection>
                   </AnimatedItem>
+
+                  <AnimatedItem>
+                    <ReviewSection label="DOSIS">
+                      <ReviewStat
+                        label="Dosis"
+                        value={`${parsedAmount} ml/L`}
+                        color={accentColor}
+                        hero
+                        sx={{ minHeight: 100 }}
+                      />
+                    </ReviewSection>
+                  </AnimatedItem>
+
+                  <AnimatedItem>
+                    <ReviewSection label="APLICACIÓN">
+                      <ReviewStatGrid>
+                        <ReviewStat label="Tipo" value={aplicacion || '—'} color={accentColor} />
+                        <ReviewStat label="Forma" value={forma || '—'} color={accentColor} />
+                      </ReviewStatGrid>
+                    </ReviewSection>
+                  </AnimatedItem>
+
                   {isEditing && (
                     <AnimatedItem>
                       <Button fullWidth onClick={handleDeleteDosis} disabled={submitting}
@@ -361,7 +388,7 @@ const CrearDosis = () => {
           </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
   );
 };
 

@@ -1,11 +1,20 @@
 import { messaging } from '../firebase';
 import { database } from '../firebase';
+import { getCurrentUser } from './auth';
 
 const VAPID_KEY = 'BKjMSzLbssVRr1aCjbcgxsRZWNvH8y-gYErFAtZlkq3Li0tC6I2RQmuqidCZtdunPyyS6_FBqKpIPjll98e4Wbk';
 
 // Los datos de notificaciones viven en `notifications/{uid}/` — un nodo
 // SEPARADO del arbol del usuario. Asi la cloud function no necesita leer
 // `users/` y las escrituras de `lastSent` no disparan el listener raiz.
+
+// El uid nunca debe venir de un parámetro sin verificar: el cliente no puede
+// imponer aislamiento, pero al menos evita construir paths de otra cuenta por
+// error si un caller pasa un valor inesperado.
+const isCurrentUser = (uid) => {
+  const current = getCurrentUser();
+  return Boolean(uid && current && current.uid === uid);
+};
 
 const notifPath = (uid, relative = '') =>
   relative ? `notifications/${uid}/${relative}` : `notifications/${uid}`;
@@ -32,34 +41,40 @@ export const requestPermission = async () => {
 };
 
 export const saveFcmToken = (uid, token) => {
-  if (!uid || !token) return;
+  if (!isCurrentUser(uid) || !token) return;
   return database.ref(`${notifPath(uid)}/fcmToken`).set(token);
 };
 
 export const removeFcmToken = (uid) => {
-  if (!uid) return;
+  if (!isCurrentUser(uid)) return;
   return database.ref(`${notifPath(uid)}/fcmToken`).remove();
 };
 
 export const getStoredFcmToken = async (uid) => {
-  if (!uid) return null;
+  if (!isCurrentUser(uid)) return null;
   const snap = await database.ref(`${notifPath(uid)}/fcmToken`).once('value');
   return snap.val();
 };
 
 // ── Reminders ──
 
-export const addReminder = (uid, data) =>
-  database.ref(`${notifPath(uid)}/reminders`).push(data);
+export const addReminder = (uid, data) => {
+  if (!isCurrentUser(uid)) return;
+  return database.ref(`${notifPath(uid)}/reminders`).push(data);
+};
 
-export const updateReminder = (uid, reminderId, data) =>
-  database.ref(`${notifPath(uid, `reminders/${reminderId}`)}`).update(data);
+export const updateReminder = (uid, reminderId, data) => {
+  if (!isCurrentUser(uid)) return;
+  return database.ref(`${notifPath(uid, `reminders/${reminderId}`)}`).update(data);
+};
 
-export const removeReminder = (uid, reminderId) =>
-  database.ref(`${notifPath(uid, `reminders/${reminderId}`)}`).remove();
+export const removeReminder = (uid, reminderId) => {
+  if (!isCurrentUser(uid)) return;
+  return database.ref(`${notifPath(uid, `reminders/${reminderId}`)}`).remove();
+};
 
 export const getReminders = async (uid) => {
-  if (!uid) return {};
+  if (!isCurrentUser(uid)) return {};
   const snap = await database.ref(`${notifPath(uid)}/reminders`).once('value');
   return snap.val() || {};
 };

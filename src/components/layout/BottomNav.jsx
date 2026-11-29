@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Box, ButtonBase, Typography, alpha } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import AddIcon from '@mui/icons-material/Add';
-import { isItemActive } from './navUtils';
-import { MOBILE_TABS } from './navigation';
-import { BOTTOM_NAV_HEIGHT } from '../../design-system/layoutTokens';
+import { useCurrentRoute } from '../../navigation/useCurrentRoute';
+import { MOBILE_TABS } from '../../navigation/modules';
+import { preloadPath } from '../../navigation/preload';
+import { BOTTOM_NAV_HEIGHT, SAFE_AREA_BOTTOM } from '../../design-system/layoutTokens';
 
 /**
  * Barra de navegación inferior (solo mobile). El botón central "+" abre el
@@ -14,12 +16,16 @@ import { BOTTOM_NAV_HEIGHT } from '../../design-system/layoutTokens';
  */
 const BottomNav = ({ onQuickAdd }) => {
   const theme = useTheme();
-  const { pathname } = useLocation();
+  const { route } = useCurrentRoute();
+  const activeModule = route?.module;
   const navRef = useRef(null);
   const [navWidth, setNavWidth] = useState(0);
 
   // El borde se dibuja en coordenadas reales (px), así la curva no se deforma.
-  useEffect(() => {
+  // Layout effect para medir antes del primer paint: si espera a un effect
+  // normal, al remontar la barra en cada navegación se ve el fondo recto y
+  // después aparece la muesca (un flash en el chrome de la app).
+  useLayoutEffect(() => {
     const el = navRef.current;
     if (!el) return undefined;
     const update = () => setNavWidth(el.getBoundingClientRect().width);
@@ -34,13 +40,16 @@ const BottomNav = ({ onQuickAdd }) => {
   const notchRadius = 35;
   const centerX = navWidth / 2;
 
-  const renderTab = ({ path, label, Icon, matchPaths }) => {
-    const active = (matchPaths || [path]).some((p) => isItemActive(pathname, p));
+  const renderTab = ({ path, label, Icon, modules }) => {
+    const active = modules.includes(activeModule);
     return (
       <ButtonBase
         key={path}
         component={Link}
         to={path}
+        onMouseEnter={() => preloadPath(path)}
+        onFocus={() => preloadPath(path)}
+        onTouchStart={() => preloadPath(path)}
         aria-current={active ? 'page' : undefined}
         sx={{
           flex: 1,
@@ -51,23 +60,37 @@ const BottomNav = ({ onQuickAdd }) => {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 0.25,
           color: active ? 'primary.light' : 'text.secondary',
+          transition: 'color 0.18s ease',
           '&:hover': { color: active ? 'primary.light' : 'text.primary' },
         }}
       >
-        <Icon sx={{ fontSize: 22 }} />
-        <Typography
-          component="span"
-          sx={{
-            fontSize: 10,
-            fontWeight: active ? 700 : 500,
-            letterSpacing: 0.2,
-            lineHeight: 1,
-          }}
+        <Box
+          component={motion.span}
+          animate={{ y: active ? -1 : 0 }}
+          transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+          sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.25 }}
         >
-          {label}
-        </Typography>
+          <Box
+            component={motion.span}
+            animate={{ scale: active ? 1.12 : 1 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+            sx={{ display: 'flex' }}
+          >
+            <Icon sx={{ fontSize: 23 }} />
+          </Box>
+          <Typography
+            component="span"
+            sx={{
+              fontSize: 11,
+              fontWeight: active ? 700 : 500,
+              letterSpacing: 0.2,
+              lineHeight: 1,
+            }}
+          >
+            {label}
+          </Typography>
+        </Box>
       </ButtonBase>
     );
   };
@@ -84,27 +107,45 @@ const BottomNav = ({ onQuickAdd }) => {
         right: 0,
         bottom: 0,
         zIndex: theme.zIndex.appBar,
-        height: `calc(${BOTTOM_NAV_HEIGHT}px + env(safe-area-inset-bottom, 0px))`,
-        pb: 'env(safe-area-inset-bottom, 0px)',
+        // El fondo llega hasta el borde de la pantalla; los tabs quedan por
+        // encima del área segura (home indicator de iOS / barra de multitarea).
+        height: `calc(${BOTTOM_NAV_HEIGHT}px + ${SAFE_AREA_BOTTOM})`,
+        pb: SAFE_AREA_BOTTOM,
       }}
     >
-      {/* Fondo con muesca semicircular para el botón central.
-          Va en una capa aparte para que el mask no recorte el botón ni los tabs.
-          Notch de 35px: 28 del botón + 6px de separación + 1px del trazo. */}
-      <Box
-        aria-hidden="true"
-        sx={{
-          position: 'absolute',
-          inset: 0,
-          pointerEvents: 'none',
-          bgcolor: alpha(theme.palette.background.paper, 0.96),
-          backdropFilter: 'blur(12px)',
-          WebkitMaskImage:
-            'radial-gradient(circle at 50% 1px, transparent 34px, #000 35px)',
-          maskImage:
-            'radial-gradient(circle at 50% 1px, transparent 34px, #000 35px)',
-        }}
-      />
+      {/* Fondo de la barra con la muesca del FAB dibujada como path. Sin
+          backdrop-filter ni mask-image: en iOS ese combo hace que la capa
+          desaparezca al hacer scroll. */}
+      {navWidth > 0 ? (
+        <Box
+          component="svg"
+          aria-hidden="true"
+          width={navWidth}
+          height="100%"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            display: 'block',
+            pointerEvents: 'none',
+            zIndex: 0,
+          }}
+        >
+          <path
+            d={`M 0 0 H ${centerX - notchRadius} A ${notchRadius} ${notchRadius} 0 0 0 ${centerX + notchRadius} 0 H ${navWidth} V 500 H 0 Z`}
+            fill={theme.palette.background.paper}
+          />
+        </Box>
+      ) : (
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            bgcolor: 'background.paper',
+          }}
+        />
+      )}
 
       {/* Borde recto + curva en un único path, para que la unión no se pise.
           El trazo de 2px se centra en y=1px: cubre y=0..2 y queda dentro de la barra. */}
@@ -154,7 +195,7 @@ const BottomNav = ({ onQuickAdd }) => {
             boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
             transition: 'transform 0.12s, background-color 0.15s',
             '&:hover': { bgcolor: 'primary.dark' },
-            '&:active': { transform: 'scale(0.94)' },
+            '&:active': { transform: 'scale(0.9)' },
           }}
         >
           <AddIcon sx={{ fontSize: 28 }} />

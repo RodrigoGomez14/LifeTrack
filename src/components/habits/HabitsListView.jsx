@@ -188,6 +188,8 @@ const HabitsListView = ({ habits, completedHabits, onOpen, onEdit, onCreate, gri
                         onEdit(habit.id);
                       }}
                       sx={{
+                        width: 40,
+                        height: 40,
                         color: 'text.secondary',
                         '&:hover': { color: 'primary.main', bgcolor: alpha(theme.palette.primary.main, 0.08) },
                       }}

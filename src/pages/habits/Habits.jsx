@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Box, Tabs, Tab, alpha } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import Layout from '../../components/layout/Layout';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { toggleHabitCompletion as toggleHabitCompletionService } from '../../services/habits';
 import {
   formatDate,
@@ -18,9 +19,10 @@ import HabitsListView from '../../components/habits/HabitsListView';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
 
 const Habits = () => {
-  const { userData } = useStore();
+  const userData = useUserDataSlices('habits');
   const theme = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const isDesktop = useIsDesktop();
 
   const [tab, setTab] = useState(0);
@@ -140,7 +142,7 @@ const Habits = () => {
         weightedScore: 0,
       };
 
-      habits.forEach((habit) => {
+      for (const habit of habits) {
         if (shouldShowHabitForDate(habit, currentDate)) {
           const difficultyMultiplier = habit.difficultyMultiplier || 1.0;
 
@@ -194,7 +196,7 @@ const Habits = () => {
             },
           });
         }
-      });
+      }
 
       if (dayStatsObj[dateStr].total > 0) {
         const dayWeightedCompletions = habits
@@ -389,7 +391,7 @@ const Habits = () => {
   const selectedDayStats = stats.dayStats?.[selectedDateStr] || { total: 0, completed: 0, percentage: 0 };
 
   return (
-    <Layout title="Hábitos">
+    <Layout>
       <PageContainer
         wide
         sx={{
@@ -403,8 +405,8 @@ const Habits = () => {
           onChange={(e, v) => setTab(v)}
           variant="fullWidth"
           sx={{
-            minHeight: 40,
-            '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 600, fontSize: '0.85rem' },
+            minHeight: 44,
+            '& .MuiTab-root': { minHeight: 44, textTransform: 'none', fontWeight: 600, fontSize: '0.85rem' },
           }}
         >
           <Tab label="Semana" />
@@ -413,7 +415,7 @@ const Habits = () => {
 
         {tab === 0 && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <HabitsSummaryCards loading={loading} stats={stats} columns={isDesktop ? 'repeat(4, 1fr)' : '1fr 1fr'} />
+            <HabitsSummaryCards loading={loading} stats={stats} columns={isDesktop ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))'} />
 
             <Box
               sx={{
@@ -427,6 +429,8 @@ const Habits = () => {
                 onDaySelect={setSelectedDay}
                 onWeekChange={handleWeekChange}
                 getIndicators={getDayIndicators}
+                showMonthLabel
+                showLabels={false}
               />
             </Box>
 
@@ -436,14 +440,14 @@ const Habits = () => {
               stats={selectedDayStats}
               loading={loading}
               onToggle={toggleHabitCompletion}
-              onOpenHabit={(habitId) => navigate(`/DetalleHabito/${habitId}`)}
+              onOpenHabit={(habitId) => navigate(paths.habit(habitId), { state: { from: `${location.pathname}${location.search}` } })}
             />
 
             <AnimatedItem>
               <DashedAddCard
                 label="Nuevo hábito"
                 desc="Creá un nuevo seguimiento"
-                onClick={() => navigate('/NuevoHabito')}
+                onClick={() => navigate(paths.habitNew)}
               />
             </AnimatedItem>
           </Box>
@@ -453,9 +457,9 @@ const Habits = () => {
           <HabitsListView
             habits={habits}
             completedHabits={userData?.habits?.completed || {}}
-            onOpen={(habitId) => navigate(`/DetalleHabito/${habitId}`)}
-            onEdit={(habitId) => navigate(`/DetalleHabito/${habitId}`, { state: { openEdit: true } })}
-            onCreate={() => navigate('/NuevoHabito')}
+            onOpen={(habitId) => navigate(paths.habit(habitId), { state: { from: `${location.pathname}${location.search}` } })}
+            onEdit={(habitId) => navigate(paths.habit(habitId), { state: { openEdit: true, from: `${location.pathname}${location.search}` } })}
+            onCreate={() => navigate(paths.habitNew)}
             grid={isDesktop}
           />
         )}

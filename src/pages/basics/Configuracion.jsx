@@ -15,8 +15,13 @@ import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import { uploadProfilePhoto, uploadBackup } from '../../services/storage';
+import { compressProfilePhoto } from '../../utils';
 import Layout from '../../components/layout/Layout';
+import { paths } from '../../navigation/paths';
 import { SectionCard, LoadingOverlay, AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
+import ConfiguracionDesktop from '../../components/config/ConfiguracionDesktop';
+import { DAYS_SHORT, moduleLabel, slotLabel, birthdayToInput, inputToBirthday } from '../../components/config/configHelpers';
+import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { useStore } from '../../store';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -32,25 +37,17 @@ import {
   removeReminder,
 } from '../../services/notifications';
 
-const DAYS_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-
-const MODULES = {
-  '/': 'Home',
-  '/gastos': 'Gastos',
-  '/ingresos': 'Ingresos',
-  '/tarjetas': 'Tarjetas',
-  '/ahorros': 'Ahorros',
-  '/Habitos': 'Hábitos',
-  '/plantas': 'Plantas',
-  '/Configuracion': 'Configuración',
-};
-
 const Configuracion = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const { userData, setUserData } = useStore();
+  const isDesktop = useIsDesktop();
+  const userData = useStore((s) => s.userData);
+  const setUserData = useStore((s) => s.setUserData);
   const { user, updateDisplayName, updatePhotoURL } = useAuth();
   const autoBackupChecked = useRef(false);
+  // `createBackup` se define más abajo y se recrea en cada render; el efecto de
+  // auto-backup solo debe mirar la configuración, así que se lee por ref.
+  const createBackupRef = useRef(null);
 
   const displayName = user?.displayName || '';
   const photoURL = user?.photoURL || '';
@@ -75,10 +72,17 @@ const Configuracion = () => {
   const [unlinkingDevice, setUnlinkingDevice] = useState(false);
   const [notifList, setNotifList] = useState({});
 
+  // El nombre puede llegar después del montaje (auth asíncrona): mantener el input en sync.
+  useEffect(() => {
+    if (displayName) setNameValue(displayName);
+  }, [displayName]);
+
   // Cargar reminders desde el nodo notifications/ (fuera del arbol del user)
   useEffect(() => {
     if (!user?.uid) return;
-    getReminders(user.uid).then(setNotifList);
+    getReminders(user.uid)
+      .then(setNotifList)
+      .catch(() => setNotifList({}));
   }, [user?.uid]);
 
   useEffect(() => {
@@ -120,7 +124,7 @@ const Configuracion = () => {
     if (autoBackupChecked.current || !dataBackupEnabled) return;
     autoBackupChecked.current = true;
     const doAutoBackup = async () => {
-      if (!lastBackupDate) { await createBackup(true); return; }
+      if (!lastBackupDate) { await createBackupRef.current?.(true); return; }
       const lastBackup = new Date(lastBackupDate);
       const now = new Date();
       let needs = false;
@@ -139,7 +143,7 @@ const Configuracion = () => {
         default:
           break;
       }
-      if (needs) await createBackup(true);
+      if (needs) await createBackupRef.current?.(true);
     };
     doAutoBackup();
   }, [dataBackupEnabled, lastBackupDate, backupFrequency]);
@@ -162,7 +166,8 @@ const Configuracion = () => {
     if (!file.type.startsWith('image/')) { showSnack('Solo se aceptan imágenes', 'error'); return; }
     setUploadingPhoto(true);
     try {
-      const downloadURL = await uploadProfilePhoto(file);
+      const compressed = await compressProfilePhoto(file);
+      const downloadURL = await uploadProfilePhoto(compressed);
       await updatePhotoURL(downloadURL);
       setUserData({ ...(userData || {}), photoURL: downloadURL });
       showSnack('Foto actualizada');
@@ -214,6 +219,10 @@ const Configuracion = () => {
     setIsCreatingBackup(false);
   };
 
+  // El efecto de auto-backup lee siempre la versión más reciente de createBackup
+  // sin depender de su identidad (se recrea en cada render).
+  createBackupRef.current = createBackup;
+
   const handleToggleBackup = async (val) => {
     setDataBackupEnabled(val);
     const configToSave = { ...userData?.config, dataBackupEnabled: val };
@@ -226,12 +235,48 @@ const Configuracion = () => {
     await setConfig(configToSave);
   };
 
+  const handleBirthdayChange = (value) => {
+    setBirthday(value);
+    setConfig({ ...userData?.config, birthday: value });
+  };
+
   const showSnack = (msg, severity = 'success') => setSnack(`${severity}:${msg}`);
 
   const notifEntries = Object.entries(notifList);
 
   return (
-    <Layout title="Configuración">
+    <Layout>
+      {isDesktop ? (
+        <ConfiguracionDesktop
+          displayName={displayName}
+          email={email}
+          photoURL={photoURL}
+          uploadingPhoto={uploadingPhoto}
+          onPhotoUpload={handlePhotoUpload}
+          nameValue={nameValue}
+          onNameChange={setNameValue}
+          onSaveName={handleSaveName}
+          savingName={savingName}
+          birthday={birthday}
+          onBirthdayChange={handleBirthdayChange}
+          notifEntries={notifEntries}
+          onDeleteNotif={setDeleteNotifDialog}
+          onNewNotif={() => navigate(paths.notificationNew)}
+          deviceLinked={deviceLinked}
+          linkingDevice={linkingDevice}
+          unlinkingDevice={unlinkingDevice}
+          onLinkDevice={handleLinkDevice}
+          onUnlinkDevice={handleUnlinkDevice}
+          dataBackupEnabled={dataBackupEnabled}
+          onToggleBackup={handleToggleBackup}
+          backupFrequency={backupFrequency}
+          onFrequencyChange={handleFrequencyChange}
+          lastBackupDate={lastBackupDate}
+          isCreatingBackup={isCreatingBackup}
+          onCreateBackup={() => createBackup(false)}
+          onTestAnimation={() => navigate(paths.animationTest)}
+        />
+      ) : (
       <PageContainer>
       <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
 
@@ -243,7 +288,7 @@ const Configuracion = () => {
               <Avatar src={photoURL || undefined} sx={{ width: 72, height: 72, bgcolor: alpha(theme.palette.primary.main, 0.15), color: 'primary.main', fontSize: 28, fontWeight: 700 }}>
                 {!photoURL && displayName.charAt(0).toUpperCase()}
               </Avatar>
-              <Box component="label" sx={{ position: 'absolute', bottom: -4, right: -4, bgcolor: 'primary.main', borderRadius: '50%', width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#fff', '&:hover': { bgcolor: 'primary.dark' } }}>
+              <Box component="label" sx={{ position: 'absolute', bottom: -4, right: -4, bgcolor: 'primary.main', borderRadius: '50%', width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#fff', '&:hover': { bgcolor: 'primary.dark' } }}>
                 {uploadingPhoto ? <CircularProgress size={14} sx={{ color: '#fff' }} /> : <PhotoCameraIcon sx={{ fontSize: 14 }} />}
                 <input type="file" accept="image/*" hidden onChange={handlePhotoUpload} />
               </Box>
@@ -272,13 +317,10 @@ const Configuracion = () => {
             <TextField
               type="date"
               size="small"
-              value={birthday ? `2000-${birthday.split('/')[1]}-${birthday.split('/')[0]}` : ''}
+              value={birthdayToInput(birthday)}
               onChange={(e) => {
                 if (!e.target.value) return;
-                const [, m, d] = e.target.value.split('-');
-                const val = `${d}/${m}`;
-                setBirthday(val);
-                setConfig({ ...userData?.config, birthday: val });
+                handleBirthdayChange(inputToBirthday(e.target.value));
               }}
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 }, maxWidth: 180 }}
               InputLabelProps={{ shrink: true }}
@@ -292,13 +334,13 @@ const Configuracion = () => {
         <SectionCard title="Notificaciones" icon={<NotificationsActiveIcon sx={{ color: '#fff' }} />}>
           {deviceLinked ? (
             <Button fullWidth variant="contained" color="error" onClick={handleUnlinkDevice} disabled={unlinkingDevice}
-              sx={{ borderRadius: 2, textTransform: 'none', py: 1.25, mb: 2 }}>
+              sx={{ borderRadius: 2, textTransform: 'none', py: 1.25, mb: 2, minHeight: 44 }}>
               Desincronizar
             </Button>
           ) : (
             <Button fullWidth variant="contained" onClick={handleLinkDevice} disabled={linkingDevice}
               startIcon={<NotificationsActiveIcon />}
-              sx={{ borderRadius: 2, textTransform: 'none', py: 1.25, mb: 2 }}>
+              sx={{ borderRadius: 2, textTransform: 'none', py: 1.25, mb: 2, minHeight: 44 }}>
               Vincular este dispositivo
             </Button>
           )}
@@ -313,26 +355,24 @@ const Configuracion = () => {
                   <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>{n.name}</Typography>
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 0.5 }}>
                     {(n.days || []).sort().map((d) => (
-                      <Chip key={d} label={DAYS_SHORT[d]} size="small" sx={{ height: 18, fontSize: '0.6rem', fontWeight: 600 }} />
+                      <Chip key={d} label={DAYS_SHORT[d]} size="small" sx={{ height: 22, fontSize: 10.5, fontWeight: 600 }} />
                     ))}
-                    <Chip label={
-                      n.slot === 'morning' ? '09:00' : n.slot === 'midday' ? '12:00' : n.slot === 'evening' ? '18:00' : n.slot === 'night' ? '22:00' : n.slot
-                    } size="small" sx={{ height: 18, fontSize: '0.6rem', fontWeight: 600, bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main' }} />
+                    <Chip label={slotLabel(n.slot)} size="small" sx={{ height: 22, fontSize: 10.5, fontWeight: 600, bgcolor: alpha(theme.palette.primary.main, 0.1), color: 'primary.main' }} />
                   </Box>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.25 }}>
                     "{n.title}"
                   </Typography>
                   <Typography variant="caption" color="text.disabled">
-                    → {MODULES[n.redirectTo] || n.redirectTo}
+                    → {moduleLabel(n.redirectTo)}
                   </Typography>
                 </Box>
-                <IconButton size="small" onClick={() => setDeleteNotifDialog(id)} sx={{ color: 'error.main', mt: -0.5, mr: -0.5 }}>
+                <IconButton size="small" aria-label={`Eliminar ${n.name}`} onClick={() => setDeleteNotifDialog(id)} sx={{ color: 'error.main', mt: -0.5, mr: -0.5, width: 40, height: 40 }}>
                   <CloseIcon fontSize="small" />
                 </IconButton>
               </Card>
             ))
           )}
-          <Card variant="outlined" onClick={() => navigate('/nuevaNotificacion')}
+          <Card variant="outlined" onClick={() => navigate(paths.notificationNew)}
             sx={{ borderRadius: 2, borderStyle: 'dashed', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, py: 2, mt: notifEntries.length > 0 ? 0 : 0, color: 'text.secondary', '&:hover': { borderColor: 'primary.light', color: 'primary.light' } }}>
             <AddIcon sx={{ fontSize: 20 }} />
             <Typography variant="body2" sx={{ fontWeight: 600 }}>Nueva notificacion</Typography>
@@ -369,7 +409,7 @@ const Configuracion = () => {
 
         <Button
           fullWidth variant="outlined" size="large"
-          onClick={() => navigate('/test-animacion')}
+          onClick={() => navigate(paths.animationTest)}
           startIcon={<PlayCircleIcon />}
           sx={{
             borderRadius: 3, py: 2,
@@ -383,6 +423,7 @@ const Configuracion = () => {
 
       </AnimatedGroup>
       </PageContainer>
+      )}
 
       <Dialog open={!!deleteNotifDialog} onClose={() => setDeleteNotifDialog(null)}>
         <DialogTitle>¿Eliminar notificación?</DialogTitle>

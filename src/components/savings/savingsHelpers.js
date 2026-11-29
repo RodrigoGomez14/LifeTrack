@@ -73,19 +73,63 @@ export const getMonthFundTotals = (funds, year, month) => (
   }, { deposits: 0, withdrawals: 0, count: 0 })
 );
 
-export const getFundChartData = (fund, year, month) => {
-  const daily = {};
+// Balance que había antes de una transacción. `amount` siempre es positivo;
+// el tipo define el signo del movimiento.
+const getBalanceBeforeTransaction = (tx) => {
+  if (tx?.newTotal === undefined || tx?.newTotal === null) return 0;
+  const amount = tx.amount || 0;
+  return tx.type === 'deposit' ? tx.newTotal - amount : tx.newTotal + amount;
+};
 
-  Object.values(fund?.history || {}).forEach((tx) => {
-    if (!tx.date) return;
-    const date = parseFundDate(tx.date);
-    if (date.getFullYear() === year && date.getMonth() + 1 === month) {
-      daily[tx.date] = tx.newTotal || 0;
-    }
+const formatChartDate = (date) => {
+  const d = String(date.getDate()).padStart(2, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  return `${d}/${m}/${date.getFullYear()}`;
+};
+
+export const getFundChartData = (fund, year, month) => {
+  const monthly = Object.values(fund?.history || {})
+    .filter((tx) => {
+      if (!tx?.date) return false;
+      const date = parseFundDate(tx.date);
+      return date.getFullYear() === year && date.getMonth() + 1 === month;
+    })
+    .sort((a, b) => {
+      const da = parseFundDate(a.date);
+      const db = parseFundDate(b.date);
+      if (da.getTime() !== db.getTime()) return da.getTime() - db.getTime();
+      return (a.timestamp || 0) - (b.timestamp || 0);
+    });
+
+  if (monthly.length === 0) return { chartLabels: [], chartData: [] };
+
+  // La serie arranca con el saldo previo al primer movimiento del mes. Sin
+  // este punto el gráfico empieza en el primer `newTotal`: si el fondo venía
+  // de $0 y después hubo un retiro, parecía que sólo bajó durante el mes.
+  const firstDate = parseFundDate(monthly[0].date);
+  // Si el primer movimiento es el día 1, el punto de apertura va al último día
+  // del mes anterior para no repetir la misma etiqueta.
+  const openingDate = firstDate.getDate() === 1
+    ? new Date(year, month - 1, 0)
+    : new Date(year, month - 1, 1);
+
+  // Consolidar por fecha: si hubo varios movimientos el mismo día, queda el
+  // saldo del último.
+  const daily = new Map();
+  monthly.forEach((tx) => {
+    daily.set(tx.date, tx.newTotal ?? 0);
   });
 
-  const sorted = Object.keys(daily).sort((a, b) => parseFundDate(a) - parseFundDate(b));
-  return { chartLabels: sorted, chartData: sorted.map((key) => daily[key]) };
+  const labels = Array.from(daily.keys())
+    .sort((a, b) => parseFundDate(a) - parseFundDate(b));
+
+  return {
+    chartLabels: [formatChartDate(openingDate), ...labels],
+    chartData: [
+      getBalanceBeforeTransaction(monthly[0]),
+      ...labels.map((key) => daily.get(key)),
+    ],
+  };
 };
 
 export const getFundTransactions = (fund, year, month) => (

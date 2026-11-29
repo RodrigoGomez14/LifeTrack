@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
   Box,
   Typography,
   IconButton,
   TextField,
   Button,
-  Fade,
   alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
@@ -14,7 +14,9 @@ import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { addCreditCard } from '../../services/finances';
 import { getCardLabel } from '../../components/finances/creditCardsHelpers';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { selectableProps } from '../../utils/keyboard';
+import { AnimatedGroup, AnimatedItem, AnimatedStep, AnimatedSuccess } from '../../design-system';
 
 const CARD_TYPES = [
   { key: 'visa', label: 'Visa' },
@@ -85,9 +87,12 @@ const NuevaTarjeta = () => {
   );
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
-      <Fade in key={step} timeout={250}>
-        <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <WizardShell busy={submitting} bare onBack={step > 0 && step < TOTAL_STEPS ? goBack : undefined} onClose={handleClose} onEnter={() => {
+      if (step === 0) { if (canStep0) goNext(); }
+      else if (step === 1) { if (canStep1) goNext(); }
+      else if (step === 2) { if (canStep2 && !submitting) handleSubmit(); }
+    }}>
+      <AnimatedStep step={step} sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {/* Step 0: Nombre */}
           {step === 0 && (
             <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -135,7 +140,12 @@ const NuevaTarjeta = () => {
                     {CARD_TYPES.map((t) => (
                       <Box
                         key={t.key}
-                        onClick={() => setCardType(t.key)}
+                        {...selectableProps({
+                          role: 'radio',
+                          selected: cardType === t.key,
+                          onActivate: () => setCardType(t.key),
+                          label: t.label,
+                        })}
                         sx={{
                           px: 2, py: 2, borderRadius: 2,
                           border: '1.5px solid', borderColor: cardType === t.key ? COLOR : 'divider',
@@ -223,15 +233,14 @@ const NuevaTarjeta = () => {
               <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5, textAlign: 'center' }}>
                 {name} · {getCardLabel(cardType)}
               </Typography>
-              <Button fullWidth variant="contained" size="large" onClick={() => navigate('/tarjetas')}
+              <Button fullWidth variant="contained" size="large" onClick={() => navigate(paths.cards)}
                 sx={{ maxWidth: 320, mt: 4, bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { bgcolor: '#1565c0' } }}>
                 Volver a Tarjetas
               </Button>
             </AnimatedSuccess>
           )}
-        </Box>
-      </Fade>
-    </Box>
+        </AnimatedStep>
+      </WizardShell>
   );
 };
 

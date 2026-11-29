@@ -1,0 +1,34 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "$uid": {
+      ".read": "auth != null && auth.uid == $uid",
+      ".write": "auth != null && auth.uid == $uid",
+      "expenses": {
+        ".indexOn": ["dateISO"]
+      },
+      "incomes": {
+        ".indexOn": ["dateISO"]
+      },
+      "exchanges": {
+        ".indexOn": ["dateISO"]
+      },
+      "creditCards": {
+        "transactions": {
+          "$cardId": {
+            ".indexOn": ["dateISO"]
+          }
+        }
+      }
+    },
+
+    "notifications": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid"
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
@@ -10,11 +10,12 @@ import {
   Grid,
   Card,
   CardContent,
-  Fade,
   ToggleButton,
   ToggleButtonGroup,
   Snackbar,
   Alert,
+  CircularProgress,
+  Tooltip,
   alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
@@ -40,15 +41,23 @@ import LaptopIcon from '@mui/icons-material/Laptop';
 import PeopleIcon from '@mui/icons-material/People';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import MicNoneOutlinedIcon from '@mui/icons-material/MicNoneOutlined';
+import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
+import ReplayIcon from '@mui/icons-material/Replay';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
 
 import { useStore } from '../../store';
-import { addExpense, addIncome, addCardTransaction } from '../../services/finances';
-import { updateSavingsWithHistory } from '../../services/savings';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addCashTransaction, addCardPurchase } from '../../services/finances';
+import { addMonthsClamped, splitInstallments } from '../../components/finances/installmentHelpers';
 import { formatAmount, getDate } from '../../utils';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
+import { selectableProps } from '../../utils/keyboard';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
+import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
+import { AnimatedGroup, AnimatedItem, AnimatedStep, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat, ReviewInfoList, ReviewInfoRow, ReviewDateRow } from '../../design-system';
 
 // ── Helpers a nivel módulo ──────────────────────────────────────────────────
 
@@ -61,6 +70,10 @@ const EXPENSE_CATEGORIES = [
 const INCOME_CATEGORIES = [
   'Sueldo', 'Camila', 'Extras',
 ].map((name) => ({ name }));
+
+// El grid de categorías es de 3 columnas fijas (xs={4}); las flechas verticales
+// saltan de a una fila.
+const CATEGORY_COLUMNS = 3;
 
 const CATEGORY_ICONS = {
   Supermercado: LocalGroceryStoreIcon, Transporte: CommuteIcon, Auto: DirectionsCarIcon,
@@ -98,6 +111,15 @@ const parseAmount = (raw) => {
   return isNaN(n) ? 0 : n;
 };
 
+// Número que devuelve el dictado -> string que entiende el numpad.
+// Sin separador de miles: el display se encarga de formatearlo.
+const formatAmountFromNumber = (value) => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const [int, dec] = n.toFixed(2).split('.');
+  return dec === '00' ? int : `${int},${dec}`;
+};
+
 const formatARS = (n) => `$ ${n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const formatUSD = (n) => `USD ${n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -121,15 +143,15 @@ const parseDateStr = (dateStr) => {
 
 // ── Componente ──────────────────────────────────────────────────────────────
 
-const INSTALLMENT_OPTIONS = [2, 3, 6, 9, 12];
-const TOTAL_STEPS = 4;
+const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12];
 
 const NewTransaction = ({ type: propType }) => {
   const location = useLocation();
   const initialType = location.state?.type || propType || 'expense';
   const theme = useTheme();
   const navigate = useNavigate();
-  const { userData, dollarRate } = useStore();
+  const userData = useUserDataSlices('creditCards', 'savings');
+  const dollarRate = useStore((s) => s.dollarRate);
 
   // Wizard state
   const [step, setStep] = useState(1);
@@ -137,6 +159,7 @@ const NewTransaction = ({ type: propType }) => {
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('ARS');
   const [category, setCategory] = useState('');
+  const [focusedCategory, setFocusedCategory] = useState('');
   const [description, setDescription] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [selectedCard, setSelectedCard] = useState('');
@@ -145,12 +168,19 @@ const NewTransaction = ({ type: propType }) => {
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [error, setError] = useState('');
   const [customDate, setCustomDate] = useState(null);
+  const [voiceOriginalText, setVoiceOriginalText] = useState('');
 
   // Ref para evitar re-autoavance al volver atrás con misma categoría sin subcategorías
   const lastAutoAdvanceCat = useRef('');
 
   const typeColor = type === 'expense' ? theme.palette.error.main : theme.palette.success.main;
   const typeColorBg = type === 'expense' ? theme.palette.error.dark : theme.palette.success.dark;
+
+  // El paso de cuotas solo existe para gastos con tarjeta. Con efectivo (o
+  // ingresos) se salta directo de "Descripción y pago" a la revisión.
+  const hasInstallmentStep = type === 'expense' && paymentMethod === 'creditCard';
+  const totalSteps = hasInstallmentStep ? 5 : 4;
+  const isReviewStep = step === totalSteps;
 
   const availableCards = useMemo(() => {
     const cards = userData?.creditCards;
@@ -163,7 +193,95 @@ const NewTransaction = ({ type: propType }) => {
     income: INCOME_CATEGORIES,
   }), []);
 
-  const currentCategories = categoriesByType[type] || [];
+  // El dictado usa exactamente las categorías del wizard: la función arma el
+  // prompt con esta lista y devuelve una categoría válida.
+  const voiceCategories = useMemo(() => ({
+    expense: EXPENSE_CATEGORIES.map((cat) => cat.name),
+    income: INCOME_CATEGORIES.map((cat) => cat.name),
+  }), []);
+
+  const handleVoiceResult = useCallback((result) => {
+    const nextType = (result?.tipo === 'income' || result?.tipo === 'ingreso') ? 'income' : 'expense';
+    const amountValue = formatAmountFromNumber(result?.monto);
+    if (!amountValue) {
+      setError('No pude interpretar el monto del audio.');
+      return;
+    }
+
+    const list = nextType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
+    const nextCategory = list.some((cat) => cat.name === result?.categoria)
+      ? result.categoria
+      : 'Extras';
+
+    setType(nextType);
+    setAmount(amountValue);
+    setCurrency('ARS');
+    setCategory(nextCategory);
+    setDescription(typeof result?.descripcion === 'string' ? result.descripcion.slice(0, 120) : '');
+    setPaymentMethod('cash');
+    setSelectedCard('');
+    setInstallments(1);
+    setCustomDate(typeof result?.fecha === 'string' && result.fecha ? result.fecha : null);
+    setVoiceOriginalText(typeof result?.transcripcion === 'string' ? result.transcripcion.slice(0, 1000) : '');
+    setError('');
+    lastAutoAdvanceCat.current = nextCategory;
+    // El dictado siempre es efectivo/ARS: la revisión es el paso 4.
+    setStep(4);
+  }, []);
+
+  const handleVoiceError = useCallback((message) => {
+    setError(message == null ? 'No pude interpretar el audio.' : message);
+  }, []);
+
+  const voice = useVoiceRecorder({
+    onResult: handleVoiceResult,
+    onError: handleVoiceError,
+    categories: voiceCategories,
+  });
+  const voiceBusy = voice.isRecording || voice.isProcessing;
+
+  const currentCategories = useMemo(() => categoriesByType[type] || [], [categoriesByType, type]);
+
+  // ── Navegación con flechas en el grid de categorías ───────────────────────
+  // Se mueve el foco real entre las Cards: las flechas sólo navegan y Enter
+  // elige la categoría enfocada (la activación la resuelve `selectableProps`).
+  const categoryRefs = useRef([]);
+
+  const focusCategory = useCallback((index) => {
+    const cards = categoryRefs.current.slice(0, currentCategories.length);
+    if (cards.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, cards.length - 1));
+    cards[clamped]?.focus();
+  }, [currentCategories]);
+
+  // Al entrar al paso, el foco arranca en la categoría ya elegida (al volver
+  // atrás) o en la primera, así las flechas funcionan sin tener que tabular.
+  useEffect(() => {
+    if (step !== 2) return undefined;
+    const selectedIndex = currentCategories.findIndex((cat) => cat.name === category);
+    const raf = requestAnimationFrame(() => focusCategory(selectedIndex >= 0 ? selectedIndex : 0));
+    return () => cancelAnimationFrame(raf);
+  }, [step, category, currentCategories, focusCategory]);
+
+  const handleCategoryKeyDown = (event) => {
+    // No pisamos atajos del navegador (Alt/Cmd+← = atrás, etc.).
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const deltas = {
+      ArrowLeft: -1,
+      ArrowRight: 1,
+      ArrowUp: -CATEGORY_COLUMNS,
+      ArrowDown: CATEGORY_COLUMNS,
+    };
+    const delta = deltas[event.key];
+    if (!delta) return;
+    const cards = categoryRefs.current.slice(0, currentCategories.length);
+    const currentIndex = cards.indexOf(document.activeElement);
+    if (currentIndex === -1) return;
+    const nextIndex = currentIndex + delta;
+    if (nextIndex < 0 || nextIndex >= cards.length) return;
+    event.preventDefault();
+    focusCategory(nextIndex);
+  };
 
   const parsedAmount = parseAmount(amount);
   const rate = dollarRate?.venta || 1;
@@ -194,35 +312,14 @@ const NewTransaction = ({ type: propType }) => {
     if (!v) return;
     setType(v);
     setCategory('');
+    setFocusedCategory('');
+    setVoiceOriginalText('');
     lastAutoAdvanceCat.current = '';
     if (v === 'income') setPaymentMethod('cash');
   };
 
-  // ── Teclado numérico + paste ──────────────────────────────────────────────
-  const handleKeyPress = useCallback((key) => {
-    if (key === 'backspace') { setAmount((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (amount.includes(',')) return;
-      if (!amount) { setAmount('0,'); return; }
-      setAmount(amount + ','); return;
-    }
-    if (amount === '0' && key !== ',') { setAmount(key); return; }
-    if (amount.includes(',')) { const decimals = amount.split(',')[1]; if (decimals.length >= 2) return; }
-    setAmount(amount + key);
-  }, [amount]);
-
-  const handleAmountPaste = (raw) => {
-    const cleaned = raw.replace(/[^\d,.]/g, '');
-    const normalized = cleaned.replace(/\./g, '').replace(',', '.');
-    const num = parseFloat(normalized);
-    if (isNaN(num)) return;
-    const [int, dec] = num.toFixed(2).split('.');
-    const intClean = int.replace(/^0+/, '') || '0';
-    setAmount(dec ? `${intClean},${dec}` : intClean);
-  };
-
   // ── Navegación ────────────────────────────────────────────────────────────
-  const goNext = () => setStep((s) => Math.min(s + 1, TOTAL_STEPS));
+  const goNext = () => setStep((s) => Math.min(s + 1, totalSteps));
   const goBack = () => {
     setStep((s) => Math.max(s - 1, 1));
   };
@@ -230,6 +327,12 @@ const NewTransaction = ({ type: propType }) => {
 
   // Validaciones
   const canStep1 = parsedAmount > 0;
+
+  const { handleKeyPress } = useNumericKeypad({
+    value: amount,
+    onChange: setAmount,
+    active: step === 1 && !voiceBusy,
+  });
   // Step 3 → 4: para gastos requiere método de pago válido; para ingresos siempre true
   const canStep3 = type === 'income' || (paymentMethod === 'cash' || (paymentMethod === 'creditCard' && !!selectedCard));
 
@@ -239,40 +342,73 @@ const NewTransaction = ({ type: propType }) => {
     setSubmitting(true);
     setError('');
     const transactionDate = customDate || getDate();
+    const voiceMeta = voiceOriginalText
+      ? { originalText: voiceOriginalText, source: 'voice', inputType: 'voice' }
+      : {};
     try {
       if (type === 'expense') {
         if (paymentMethod === 'cash') {
-          addExpense({ amount: amountInARS, amountUSD: amountInUSD, category, date: transactionDate, description, currency, valorUSD: rate, paymentMethod: 'cash' });
-          await updateSavingsWithHistory({ currency, amount: -parsedAmount, currentBalance: currency === 'ARS' ? currentSavingsARS : currentSavingsUSD });
+          await addCashTransaction({
+            type: 'expense',
+            transaction: {
+              amount: amountInARS,
+              amountUSD: amountInUSD,
+              category,
+              date: transactionDate,
+              description,
+              currency,
+              valorUSD: rate,
+              paymentMethod: 'cash',
+              ...voiceMeta,
+            },
+            currency,
+            delta: -parsedAmount,
+            currentBalance: currency === 'ARS' ? currentSavingsARS : currentSavingsUSD,
+            historyDescription: description || `Gasto ${category}`,
+          });
         } else {
-          const rawInstallmentARS = amountInARS / installments;
-          const rawInstallmentUSD = amountInUSD / installments;
-          const installmentAmountARS = Math.round(rawInstallmentARS * 100) / 100;
-          const installmentAmountUSD = Math.round(rawInstallmentUSD * 100) / 100;
+          const installmentAmountsARS = splitInstallments(amountInARS, installments);
+          const installmentAmountsUSD = splitInstallments(amountInUSD, installments);
           const baseDate = parseDateStr(transactionDate);
+          const transactions = [];
 
           for (let i = 0; i < installments; i++) {
-            const d = new Date(baseDate);
-            d.setMonth(baseDate.getMonth() + i);
+            const d = addMonthsClamped(baseDate, i);
             const formattedDate = `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
-            const txData = {
-              amount: installmentAmountARS, amountUSD: installmentAmountUSD,
+            transactions.push({
+              amount: installmentAmountsARS[i], amountUSD: installmentAmountsUSD[i],
               category, date: formattedDate, currency,
               description,
               valorUSD: rate, paymentMethod: 'creditCard', cardId: selectedCard,
               installments, currentInstallment: i + 1,
-            };
-            addCardTransaction(selectedCard, txData);
-            addExpense({ ...txData, creditCardTransaction: true, excludeFromTotal: true, hiddenFromList: false });
+              ...(i === 0 ? voiceMeta : {}),
+            });
           }
+
+          await addCardPurchase({ cardId: selectedCard, transactions });
         }
       } else {
-        addIncome({ amount: amountInARS, amountUSD: amountInUSD, category, date: transactionDate, description, currency, valorUSD: rate });
-        await updateSavingsWithHistory({ currency, amount: parsedAmount, currentBalance: currency === 'ARS' ? currentSavingsARS : currentSavingsUSD });
+        await addCashTransaction({
+          type: 'income',
+          transaction: {
+            amount: amountInARS,
+            amountUSD: amountInUSD,
+            category,
+            date: transactionDate,
+            description,
+            currency,
+            valorUSD: rate,
+            ...voiceMeta,
+          },
+          currency,
+          delta: parsedAmount,
+          currentBalance: currency === 'ARS' ? currentSavingsARS : currentSavingsUSD,
+          historyDescription: description || `Ingreso ${category}`,
+        });
       }
 
       setSavedSnapshot({ savingsAfterARS, savingsAfterUSD, amountText: formatAmountDisplay(amount, currency, type), category, type, isImmediateDeduction });
-      setStep(TOTAL_STEPS + 1); // éxito
+      setStep(totalSteps + 1); // éxito
     } catch (err) {
       setError(err?.message || 'Error al guardar. Reintentá.');
     } finally {
@@ -285,11 +421,13 @@ const NewTransaction = ({ type: propType }) => {
     setStep(1);
     setAmount('');
     setCategory('');
+    setFocusedCategory('');
     setCurrency('ARS');
     setDescription('');
     setPaymentMethod('cash');
     setInstallments(1);
     setCustomDate(null);
+    setVoiceOriginalText('');
     lastAutoAdvanceCat.current = '';
     setSavedSnapshot(null);
   };
@@ -311,7 +449,7 @@ const NewTransaction = ({ type: propType }) => {
 
   const renderProgressDots = (activeStep) => (
     <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 1.5, pb: 2 }}>
-      {Array.from({ length: TOTAL_STEPS }, (_, i) => i + 1).map((n) => (
+      {Array.from({ length: totalSteps }, (_, i) => i + 1).map((n) => (
         <Box key={n} sx={{ width: n === activeStep ? 20 : 8, height: 4, borderRadius: 2, bgcolor: n <= step ? typeColor : alpha(theme.palette.text.primary, 0.15), transition: 'all 0.2s' }} />
       ))}
     </Box>
@@ -328,10 +466,13 @@ const NewTransaction = ({ type: propType }) => {
 
   // ── STEP 1: Monto ─────────────────────────────────────────────────────────
   const renderStep1 = () => (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {renderHeader(false, 'Nuevo')}
       {renderProgressDots(1)}
 
+      {/* El contenido puede scrollear si la pantalla es baja; el botón de acción
+          queda siempre visible y fuera del área del home indicator. */}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
       <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
         {/* Type toggle */}
         <AnimatedItem>
@@ -342,8 +483,8 @@ const NewTransaction = ({ type: propType }) => {
             '& .MuiToggleButton-root.Mui-selected[value="expense"]': { bgcolor: theme.palette.error.main, color: 'white', '&:hover': { bgcolor: theme.palette.error.dark } },
             '& .MuiToggleButton-root.Mui-selected[value="income"]': { bgcolor: theme.palette.success.main, color: 'white', '&:hover': { bgcolor: theme.palette.success.dark } },
           }}>
-          <ToggleButton value="expense">Gasto</ToggleButton>
-          <ToggleButton value="income">Ingreso</ToggleButton>
+          <ToggleButton value="expense" disabled={voiceBusy} data-wizard-list-item="">Gasto</ToggleButton>
+          <ToggleButton value="income" disabled={voiceBusy} data-wizard-list-item="">Ingreso</ToggleButton>
           </ToggleButtonGroup>
         </Box>
         </AnimatedItem>
@@ -352,79 +493,146 @@ const NewTransaction = ({ type: propType }) => {
         <AnimatedItem sx={{ flex: 1, display: 'flex' }}>
           <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', px: 3 }}>
             <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1.5, color: 'text.secondary' }}>MONTO</Typography>
-        <Typography variant="h2" sx={{ fontWeight: 700, color: typeColor, mt: 1, fontSize: { xs: '2.5rem', sm: '3.5rem' }, textAlign: 'center', wordBreak: 'break-all' }}>
-          {formatAmountDisplay(amount, currency, type)}
-        </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, mt: 1 }}>
+              <Typography variant="h2" sx={{ fontWeight: 700, color: typeColor, fontSize: { xs: '2.5rem', sm: '3.5rem' }, textAlign: 'center', wordBreak: 'break-all' }}>
+                {formatAmountDisplay(amount, currency, type)}
+              </Typography>
+              {parsedAmount <= 0 && (
+                voice.isProcessing ? (
+                  <CircularProgress size={26} sx={{ ml: 0.5 }} />
+                ) : (
+                  <Tooltip title={voice.isRecording ? 'Detener grabación' : 'Dictar movimiento'}>
+                    <IconButton
+                      onClick={voice.toggle}
+                      disabled={submitting}
+                      aria-label={voice.isRecording ? 'Detener grabación' : 'Dictar movimiento'}
+                      sx={{
+                        ml: 0.5,
+                        color: voice.isRecording ? 'error.main' : 'text.secondary',
+                        animation: voice.isRecording ? 'voicePulse 1.2s infinite' : 'none',
+                        '@keyframes voicePulse': {
+                          '0%, 100%': { opacity: 1 },
+                          '50%': { opacity: 0.35 },
+                        },
+                      }}
+                    >
+                      {voice.isRecording ? <StopCircleOutlinedIcon /> : <MicNoneOutlinedIcon />}
+                    </IconButton>
+                  </Tooltip>
+                )
+              )}
+            </Box>
 
         <ToggleButtonGroup value={currency} exclusive onChange={(_e, v) => v && setCurrency(v)}
           sx={{
             mt: 2, gap: 1, '& .MuiToggleButton-root': { border: `1px solid ${theme.palette.divider}`, borderRadius: 999, px: 3, py: 0.75, textTransform: 'none', fontWeight: 600 },
             '& .MuiToggleButton-root.Mui-selected': { bgcolor: alpha(typeColor, 0.1), color: typeColor, borderColor: typeColor },
           }}>
-          <ToggleButton value="ARS">ARS</ToggleButton>
-          <ToggleButton value="USD">USD</ToggleButton>
+          <ToggleButton value="ARS" disabled={voiceBusy} data-wizard-list-item="">ARS</ToggleButton>
+          <ToggleButton value="USD" disabled={voiceBusy} data-wizard-list-item="">USD</ToggleButton>
         </ToggleButtonGroup>
 
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>{parsedAmount > 0 ? equivalentText : '\u00A0'}</Typography>
+          {voice.isRecording ? (
+            <Typography variant="body2" sx={{ mt: 1.5, color: 'error.main', fontWeight: 600 }}>
+              ● Grabando {voice.seconds}s · tocá para detener
+            </Typography>
+          ) : voice.isProcessing ? (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+              Interpretando audio…
+            </Typography>
+          ) : (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+              {parsedAmount > 0 ? equivalentText : '\u00A0'}
+            </Typography>
+          )}
         </Box>
         </AnimatedItem>
 
-        {/* Numpad + paste */}
+        {/* Numpad */}
         <AnimatedItem>
           <Box sx={{ px: 3, pb: 2 }}>
             <Grid container spacing={1}>
           {['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'].map((key) => (
             <Grid item xs={4} key={key}>
-              <Button fullWidth onClick={() => handleKeyPress(key)}
-                sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
+              <Button fullWidth onClick={() => handleKeyPress(key)} disabled={voiceBusy}
+                sx={{ height: 'clamp(48px, 7.2vh, 72px)', py: 0, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
                 {key === 'backspace' ? <BackspaceIcon /> : key}
               </Button>
             </Grid>
           ))}
         </Grid>
-        <TextField
-          value={amount}
-          onChange={(e) => handleAmountPaste(e.target.value)}
-          placeholder="O pegá el monto acá"
-          size="small"
-          fullWidth
-          sx={{ mt: 1, '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
-          inputProps={{ inputMode: 'decimal', autoComplete: 'off' }}
-            />
         </Box>
         </AnimatedItem>
 
-        <AnimatedItem>
-          <Box sx={{ px: 3, pb: 3 }}>
-            {renderActionButton('Siguiente →', goNext, !canStep1)}
-          </Box>
-        </AnimatedItem>
+        {/* Debug de audio: escuchar la última grabación y reintentar sin grabar de nuevo */}
+        {voice.audioUrl && !voice.isRecording && !voice.isProcessing && (
+          <AnimatedItem>
+            <Box sx={{ px: 3 }}>
+              <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>
+                AUDIO GRABADO
+              </Typography>
+              <audio controls src={voice.audioUrl} style={{ width: '100%', height: 36 }} />
+              <Button
+                size="small"
+                startIcon={<ReplayIcon />}
+                onClick={voice.retry}
+                sx={{ mt: 1, textTransform: 'none' }}
+              >
+                Volver a interpretar
+              </Button>
+            </Box>
+          </AnimatedItem>
+        )}
       </AnimatedGroup>
+      </Box>
+
+      <Box sx={{ px: 3, pb: 3, pt: 1, flexShrink: 0 }}>
+        {renderActionButton('Siguiente →', goNext, !canStep1 || voiceBusy)}
+      </Box>
     </Box>
   );
 
   // ── STEP 2: Categoría ─────────────────────────────────────────────────────
   const renderStep2 = () => (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {renderHeader(true, 'Categoría')}
 
-      <Box sx={{ flex: 1, px: 3, overflowY: 'auto', pb: 2 }}>
+      <Box sx={{ flex: 1, minHeight: 0, px: 3, overflowY: 'auto', pb: 2 }}>
         {renderProgressDots(2)}
 
         <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>CATEGORÍA</Typography>
         {currentCategories.length === 0 ? (
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3 }}>Aún no tenés categorías en tu historial.</Typography>
         ) : (
-          <Grid container spacing={1} component={AnimatedGroup}>
-            {currentCategories.map((cat) => {
+          <Grid container spacing={1} component={AnimatedGroup} onKeyDown={handleCategoryKeyDown}>
+            {currentCategories.map((cat, index) => {
               const isSelected = category === cat.name;
+              // El resaltado sigue al foco (navegación con flechas), no a la
+              // categoría ya elegida: así no quedan dos cards marcadas.
+              const isFocused = focusedCategory === cat.name;
               return (
                 <Grid item xs={4} key={cat.name} component={AnimatedItem}>
-                  <Card elevation={0} onClick={() => setCategory(cat.name)}
-                    sx={{ cursor: 'pointer', border: `1.5px solid ${isSelected ? typeColor : theme.palette.divider}`, bgcolor: isSelected ? alpha(typeColor, 0.06) : 'transparent', borderRadius: 2, transition: 'all 0.15s', '&:hover': { borderColor: typeColor } }}>
+                  <Card elevation={0}
+                    ref={(el) => { categoryRefs.current[index] = el; }}
+                    {...selectableProps({
+                      role: 'radio',
+                      selected: isSelected,
+                      // Si ya estaba elegida (se volvió atrás), Enter avanza en
+                      // lugar de re-seleccionar: sin esto el foco quedaría en la
+                      // card y no habría forma de confirmar sin cambiar categoría.
+                      onActivate: () => (isSelected ? goNext() : setCategory(cat.name)),
+                      label: cat.name,
+                    })}
+                    onFocus={() => setFocusedCategory(cat.name)}
+                    onBlur={() => setFocusedCategory((prev) => (prev === cat.name ? '' : prev))}
+                    sx={{ cursor: 'pointer', border: `1.5px solid ${isFocused ? typeColor : theme.palette.divider}`, bgcolor: isFocused ? alpha(typeColor, 0.06) : 'transparent', borderRadius: 2, transition: 'all 0.15s',
+                      // El foco se marca con el borde y el icono en color del tipo;
+                      // sin el outline global para no sumar un segundo borde.
+                      '&[data-wizard-selectable]:focus-visible': { outline: 'none' },
+                      '&:hover': { borderColor: typeColor } }}>
                     <CardContent sx={{ p: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                      {renderCategoryIcon(cat.name, { sx: { fontSize: 24, color: isSelected ? typeColor : 'text.secondary' } })}
-                      <Typography variant="caption" sx={{ display: 'block', mt: 0.5, fontWeight: isSelected ? 600 : 500, color: isSelected ? typeColor : 'text.primary', fontSize: '0.72rem' }}>{cat.name}</Typography>
+                      {renderCategoryIcon(cat.name, { sx: { fontSize: 24, color: isFocused ? typeColor : 'text.secondary' } })}
+                      <Typography variant="caption" sx={{ display: 'block', mt: 0.5, fontWeight: isFocused ? 600 : 500, color: isFocused ? typeColor : 'text.primary', fontSize: '0.72rem' }}>{cat.name}</Typography>
                     </CardContent>
                   </Card>
                 </Grid>
@@ -438,10 +646,10 @@ const NewTransaction = ({ type: propType }) => {
 
   // ── STEP 3: Descripción + Método de pago ──────────────────────────────────
   const renderStep3 = () => (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {renderHeader(true, type === 'expense' ? 'Descripción y pago' : 'Descripción')}
 
-      <Box sx={{ flex: 1, px: 3, overflowY: 'auto', pb: 2 }}>
+      <Box sx={{ flex: 1, minHeight: 0, px: 3, overflowY: 'auto', pb: 2 }}>
         {renderProgressDots(3)}
 
         {/* Descripción (opcional) */}
@@ -465,7 +673,7 @@ const NewTransaction = ({ type: propType }) => {
               <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>MÉTODO DE PAGO</Typography>
             </AnimatedItem>
 
-            <AnimatedItem><Card elevation={0} onClick={() => setPaymentMethod('cash')}
+            <AnimatedItem><Card elevation={0} {...selectableProps({ role: 'radio', selected: paymentMethod === 'cash', onActivate: () => setPaymentMethod('cash'), label: 'Efectivo' })}
               sx={{ cursor: 'pointer', border: `1.5px solid ${paymentMethod === 'cash' ? typeColor : theme.palette.divider}`, bgcolor: paymentMethod === 'cash' ? alpha(typeColor, 0.06) : 'transparent', borderRadius: 2, mb: 1, '&:hover': { borderColor: typeColor } }}>
               <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 }, display: 'flex', alignItems: 'center', gap: 1.5 }}>
                 <AccountBalanceWalletIcon sx={{ color: paymentMethod === 'cash' ? typeColor : 'text.secondary', fontSize: 20 }} />
@@ -476,7 +684,7 @@ const NewTransaction = ({ type: propType }) => {
             {availableCards.map((card) => {
               const isSel = paymentMethod === 'creditCard' && selectedCard === card.id;
               return (
-                <AnimatedItem key={card.id}><Card key={card.id} elevation={0} onClick={() => { setPaymentMethod('creditCard'); setSelectedCard(card.id); }}
+                <AnimatedItem key={card.id}><Card key={card.id} elevation={0} {...selectableProps({ role: 'radio', selected: isSel, onActivate: () => { setPaymentMethod('creditCard'); setSelectedCard(card.id); setStep(4); }, label: card.name })}
                   sx={{ cursor: 'pointer', border: `1.5px solid ${isSel ? typeColor : theme.palette.divider}`, bgcolor: isSel ? alpha(typeColor, 0.06) : 'transparent', borderRadius: 2, mb: 1, '&:hover': { borderColor: typeColor } }}>
                   <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 }, display: 'flex', alignItems: 'center', gap: 1.5 }}>
                     <CreditCardIcon sx={{ color: isSel ? typeColor : 'text.secondary', fontSize: 20 }} />
@@ -485,145 +693,148 @@ const NewTransaction = ({ type: propType }) => {
                 </Card></AnimatedItem>
               );
             })}
-
-            {paymentMethod === 'creditCard' && (
-              <Box sx={{ mt: 1.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>CUOTAS</Typography>
-                <Grid container spacing={1} component={AnimatedGroup}>
-                  {INSTALLMENT_OPTIONS.map((n) => {
-                    const isSel = installments === n;
-                    return (
-                      <Grid item xs={4} key={n} component={AnimatedItem}>
-                        <Card elevation={0} onClick={() => setInstallments(n)}
-                          sx={{ cursor: 'pointer', border: `1.5px solid ${isSel ? typeColor : theme.palette.divider}`, bgcolor: isSel ? alpha(typeColor, 0.06) : 'transparent', borderRadius: 2, '&:hover': { borderColor: typeColor } }}>
-                          <CardContent sx={{ p: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                            <Typography variant="body1" sx={{ fontWeight: 700, color: isSel ? typeColor : 'text.primary', fontSize: '1.1rem' }}>
-                              {n}x
-                            </Typography>
-                          </CardContent>
-                        </Card>
-                      </Grid>
-                    );
-                  })}
-                </Grid>
-                {installments > 1 && (
-                  <AnimatedItem><Card elevation={0} sx={{ mt: 1.5, bgcolor: alpha(typeColor, 0.05), border: `1.5px solid ${alpha(typeColor, 0.15)}`, borderRadius: 2 }}>
-                    <CardContent sx={{ p: 2, textAlign: 'center', '&:last-child': { pb: 2 } }}>
-                      <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 0.5 }}>
-                        VALOR POR CUOTA
-                      </Typography>
-                      <Typography variant="h6" sx={{ fontWeight: 700, color: typeColor }}>
-                        {currency === 'ARS' ? formatARS(amountInARS / installments) : formatUSD(amountInUSD / installments)}
-                      </Typography>
-                    </CardContent>
-                  </Card></AnimatedItem>
-                )}
-              </Box>
-            )}
           </AnimatedGroup>
         )}
       </Box>
 
-      <AnimatedItem>
+      <AnimatedItem sx={{ flexShrink: 0 }}>
         <Box sx={{ px: 3, pb: 3, pt: 1 }}>
-          {renderActionButton('Revisar', goNext, !canStep3)}
+          {renderActionButton(hasInstallmentStep ? 'Elegir cuotas →' : 'Revisar', goNext, !canStep3)}
         </Box>
       </AnimatedItem>
     </Box>
   );
 
-  // ── STEP 4: Confirmar ─────────────────────────────────────────────────────
+  // ── STEP 4 (solo TC): Cuotas ──────────────────────────────────────────────
+  const renderInstallmentsStep = () => {
+    const card = availableCards.find((c) => c.id === selectedCard);
+
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        {renderHeader(true, 'Cuotas')}
+
+        <Box sx={{ flex: 1, minHeight: 0, px: 3, overflowY: 'auto', pb: 2 }}>
+          {renderProgressDots(4)}
+
+          {card && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              {card.name} **** {card.lastFourDigits}
+            </Typography>
+          )}
+
+          <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>
+            CUOTAS
+          </Typography>
+          <Grid container spacing={1} component={AnimatedGroup}>
+            {INSTALLMENT_OPTIONS.map((n) => {
+              const isSel = installments === n;
+              return (
+                <Grid item xs={4} key={n} component={AnimatedItem}>
+                  <Card elevation={0} {...selectableProps({ role: 'radio', selected: isSel, onActivate: () => { setInstallments(n); setStep(5); }, label: n === 1 ? '1 pago' : `${n} cuotas` })}
+                    sx={{ cursor: 'pointer', border: `1.5px solid ${isSel ? typeColor : theme.palette.divider}`, bgcolor: isSel ? alpha(typeColor, 0.06) : 'transparent', borderRadius: 2, '&:hover': { borderColor: typeColor } }}>
+                    <CardContent sx={{ p: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
+                      <Typography variant="body1" sx={{ fontWeight: 700, color: isSel ? typeColor : 'text.primary', fontSize: '1.1rem' }}>
+                        {n}x
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              );
+            })}
+          </Grid>
+        </Box>
+
+        <Box sx={{ px: 3, pb: 3, pt: 1, flexShrink: 0 }}>
+          {renderActionButton('Revisar', goNext)}
+        </Box>
+      </Box>
+    );
+  };
+
+  // ── STEP 4/5: Confirmar ───────────────────────────────────────────────────
   const renderStep4 = () => {
     const methodLabel = type === 'expense'
       ? paymentMethod === 'cash' ? `Efectivo (${currency})`
-        : (() => { const c = availableCards.find((x) => x.id === selectedCard); return c ? `${c.name} **** ${c.lastFourDigits}${installments > 1 ? ` · ${installments}x` : ''}` : 'Tarjeta'; })()
+        : (() => { const c = availableCards.find((x) => x.id === selectedCard); return c ? `${c.name} **** ${c.lastFourDigits}` : 'Tarjeta'; })()
       : `Ingreso (${currency})`;
     const deltaText = type === 'expense'
       ? (currency === 'ARS' ? `−${formatAmount(parsedAmount)}` : `−${formatAmount(parsedAmount, true)}`)
       : (currency === 'ARS' ? `+${formatAmount(parsedAmount)}` : `+${formatAmount(parsedAmount, true)}`);
+    const perInstallment = currency === 'ARS' ? amountInARS / installments : amountInUSD / installments;
+    const showInstallments = type === 'expense' && paymentMethod === 'creditCard' && installments > 1;
+    const installmentText = currency === 'ARS'
+      ? `${installments} x ${formatARS(perInstallment)}`
+      : `${installments} x ${formatUSD(perInstallment)}`;
+    const totalText = currency === 'ARS' ? formatARS(parsedAmount) : formatUSD(parsedAmount);
 
     return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         {renderHeader(true, 'Confirmar')}
 
-        <Box sx={{ flex: 1, px: 3, overflowY: 'auto' }}>
-          {renderProgressDots(4)}
+        <Box sx={{ flex: 1, minHeight: 0, px: 3, pb: 2, overflowY: 'auto' }}>
+          {renderProgressDots(totalSteps)}
 
-          <AnimatedGroup>
-            <AnimatedItem><Card elevation={0} sx={{ bgcolor: alpha(typeColor, 0.05), border: `1px solid ${alpha(typeColor, 0.2)}`, borderRadius: 3, mb: 2.5, textAlign: 'center' }}>
-            <CardContent sx={{ p: 2.5 }}>
-              <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1.5, color: 'text.secondary' }}>TOTAL A REGISTRAR</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: typeColor, mt: 0.5 }}>{formatAmountDisplay(amount, currency, type)}</Typography>
-              {currency === 'ARS' && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>≈ {formatUSD(amountInUSD)}</Typography>}
-            </CardContent>
-          </Card></AnimatedItem>
+          <Box sx={{ mb: 2.5 }}>
+            <ReviewHeader />
+          </Box>
 
-          <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 3, overflow: 'hidden', mb: 2.5 }}>
-            <Box sx={{ p: 2.5 }}>
-              {/* Categoría */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1, borderBottom: `1px solid ${theme.palette.divider}`, alignItems: 'center', gap: 1 }}>
-                <Typography variant="body2" color="text.secondary">Categoría</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 500, textAlign: 'right' }}>{category}</Typography>
-              </Box>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <AnimatedItem>
+              <ReviewSection label={showInstallments ? 'VALOR POR CUOTA' : 'TOTAL'}>
+                <ReviewStat
+                  label={showInstallments ? 'Por cuota' : 'Total a registrar'}
+                  value={showInstallments ? installmentText : formatAmountDisplay(amount, currency, type)}
+                  sub={showInstallments
+                    ? `Total ${totalText}`
+                    : currency === 'ARS'
+                      ? `≈ ${formatUSD(amountInUSD)}`
+                      : undefined}
+                  color={typeColor}
+                  hero
+                  valueSx={{ fontSize: { xs: '1.6rem', sm: '2rem' } }}
+                  sx={{ minHeight: 100 }}
+                />
+              </ReviewSection>
+            </AnimatedItem>
 
-              {/* Descripción */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1, borderBottom: `1px solid ${theme.palette.divider}`, alignItems: 'center', gap: 1 }}>
-                <Typography variant="body2" color="text.secondary">Descripción</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 500, textAlign: 'right' }}>{description || '—'}</Typography>
-              </Box>
-
-              {/* Método (solo gastos) */}
-              {type === 'expense' && (
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 1, borderBottom: `1px solid ${theme.palette.divider}`, alignItems: 'center', gap: 1 }}>
-                  <Typography variant="body2" color="text.secondary">Método</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 500, textAlign: 'right' }}>{methodLabel}</Typography>
-                </Box>
-              )}
-
-              {/* Fecha (editable) */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1, gap: 1 }}>
-                <Typography variant="body2" color="text.secondary">Fecha</Typography>
-                <Box sx={{ maxWidth: 160 }}>
+            <AnimatedItem>
+              <ReviewSection label="FECHA">
+                <ReviewDateRow>
                   <DatePicker
                     value={customDate ? toDate(customDate) : new Date()}
                     onChange={(date) => setCustomDate(date ? fromDate(date) : null)}
                     slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
                   />
-                </Box>
-              </Box>
-            </Box>
-          </Card></AnimatedItem>
+                </ReviewDateRow>
+              </ReviewSection>
+            </AnimatedItem>
 
-          {isImmediateDeduction ? (
-            <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${alpha(typeColor, 0.2)}`, borderRadius: 3, overflow: 'hidden', bgcolor: alpha(typeColor, 0.04) }}>
-              <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5, textAlign: 'center' }}>
-                <Typography variant="caption" color="text.secondary">Ahorros actuales</Typography>
-                <Typography variant="h6" sx={{ fontWeight: 700, mt: 0.25 }}>
-                  {currency === 'ARS' ? formatAmount(currentSavingsARS) : formatAmount(currentSavingsUSD, true)}
-                </Typography>
-                <Box sx={{ display: 'inline-block', bgcolor: alpha(typeColor, 0.1), borderRadius: 2, px: 1.5, py: 0.25, mt: 0.75 }}>
-                  <Typography variant="caption" sx={{ color: typeColor, fontWeight: 600 }}>{deltaText}</Typography>
-                </Box>
-              </Box>
-              <Box sx={{ borderTop: `1px solid ${alpha(typeColor, 0.1)}`, mx: 2.5 }} />
-              <Box sx={{ px: 2.5, py: 2.5, textAlign: 'center' }}>
-                <Typography variant="caption" color="text.secondary">Nuevos ahorros</Typography>
-                <Typography variant="h6" sx={{ fontWeight: 700, color: typeColor, mt: 0.25 }}>
-                  {currency === 'ARS' ? formatAmount(savingsAfterARS) : formatAmount(savingsAfterUSD, true)}
-                </Typography>
-              </Box>
-            </Card></AnimatedItem>
-          ) : (
-            <AnimatedItem><Card elevation={0} sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 3 }}>
-              <CardContent sx={{ p: 2.5, textAlign: 'center', '&:last-child': { pb: 2.5 } }}>
-                <Typography variant="caption" color="text.secondary">El pago con tarjeta no afecta tus ahorros hoy</Typography>
-              </CardContent>
-            </Card></AnimatedItem>
-          )}
+            <AnimatedItem>
+              <ReviewSection label="DETALLE">
+                <ReviewInfoList>
+                  <ReviewInfoRow label="Categoría" value={category} />
+                  <ReviewInfoRow label="Descripción" value={description || '—'} />
+                  {type === 'expense' && <ReviewInfoRow label="Método" value={methodLabel} />}
+                </ReviewInfoList>
+              </ReviewSection>
+            </AnimatedItem>
+
+            {isImmediateDeduction && (
+              <AnimatedItem>
+                <ReviewSection label="IMPACTO">
+                  <ReviewStat
+                    label="Ahorros"
+                    value={currency === 'ARS' ? formatAmount(savingsAfterARS) : formatAmount(savingsAfterUSD, true)}
+                    sub={`antes ${currency === 'ARS' ? formatAmount(currentSavingsARS) : formatAmount(currentSavingsUSD, true)} · ${deltaText}`}
+                    color={typeColor}
+                  />
+                </ReviewSection>
+              </AnimatedItem>
+            )}
           </AnimatedGroup>
         </Box>
 
-        <Box sx={{ px: 3, pb: 3, pt: 2 }}>
+        <Box sx={{ px: 3, pb: 3, pt: 2, flexShrink: 0 }}>
           {renderActionButton(
             type === 'expense' ? 'Confirmar gasto' : 'Confirmar ingreso',
             handleSubmit,
@@ -656,23 +867,41 @@ const NewTransaction = ({ type: propType }) => {
     );
   };
 
+  // En la pantalla de éxito no hay paso anterior: Esc cae en onClose y vuelve
+  // a la pantalla desde la que arrancó el flujo.
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
-      <Fade in key={step} timeout={250}>
-        <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {step === 1 && renderStep1()}
-          {step === 2 && renderStep2()}
-          {step === 3 && renderStep3()}
-          {step === 4 && renderStep4()}
-          {step === 5 && renderSuccess()}
-        </Box>
-      </Fade>
+    <WizardShell busy={submitting} bare
+      onBack={!savedSnapshot && step > 1 ? goBack : undefined}
+      onClose={handleClose} onEnter={() => {
+      // En la pantalla de éxito (check) Enter equivale a "Cargar otro". No hay
+      // paso al que avanzar y evita reenviar el movimiento ya guardado.
+      if (savedSnapshot) {
+        handleLoadAnother();
+        return;
+      }
+      if (step === 1 && canStep1) goNext();
+      else if (step === 2 && category) goNext();
+      else if (step === 3 && canStep3) goNext();
+      else if (step === 4 && hasInstallmentStep) goNext();
+      else if (isReviewStep) handleSubmit();
+    }}>
+      <AnimatedStep step={step} sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* Los pasos ocupan el alto con flex (no height:100%): en desktop el
+            sheet usa max-height y la altura porcentual no resuelve, lo que
+            dejaba el contenido sin scroll y el botón fuera de vista. */}
+        {step === 1 && renderStep1()}
+        {step === 2 && renderStep2()}
+        {step === 3 && renderStep3()}
+        {step === 4 && (hasInstallmentStep ? renderInstallmentsStep() : renderStep4())}
+        {step === 5 && hasInstallmentStep && renderStep4()}
+        {step === totalSteps + 1 && renderSuccess()}
+      </AnimatedStep>
 
       <Snackbar open={!!error} autoHideDuration={6000} onClose={() => setError('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" variant="filled" onClose={() => setError('')} sx={{ width: '100%', borderRadius: 2 }}>{error}</Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

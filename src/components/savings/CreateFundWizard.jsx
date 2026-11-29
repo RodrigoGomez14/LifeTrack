@@ -1,15 +1,25 @@
 import React, { useState } from 'react';
 import {
-  Box, Typography, IconButton, TextField, Card, alpha,
+  Box, Typography, IconButton, TextField, Button, alpha,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import {
+  AnimatedGroup,
+  AnimatedItem,
+  ReviewHeader,
+  ReviewSection,
+  ReviewStat,
+  ReviewInfoList,
+  ReviewInfoRow,
+} from '../../design-system';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import BackspaceIcon from '@mui/icons-material/BackspaceOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import { addSavingsFund } from '../../services/savings';
 import { formatAmountStr } from '../../utils';
+import WizardShell from '../shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
 
 const TOTAL_STEPS = 4;
 const COLOR = '#1976d2';
@@ -24,18 +34,6 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
   const [submitting, setSubmitting] = useState(false);
 
   const parsedTarget = targetStr ? parseFloat(targetStr.replace(',', '.')) || 0 : 0;
-
-  const handleKeyPress = (key) => {
-    if (key === 'backspace') { setTargetStr((p) => p.slice(0, -1)); return; }
-    if (key === ',') {
-      if (targetStr.includes(',')) return;
-      if (!targetStr) { setTargetStr('0,'); return; }
-      setTargetStr(targetStr + ','); return;
-    }
-    if (targetStr === '0' && key !== ',') { setTargetStr(key); return; }
-    if (targetStr.includes(',')) { const d = targetStr.split(',')[1]; if (d.length >= 2) return; }
-    setTargetStr(targetStr + key);
-  };
 
   const handleSubmit = async () => {
     if (!name.trim()) return;
@@ -57,10 +55,21 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
   const goNext = () => setStep((s) => s + 1);
   const goBack = () => setStep((s) => s - 1);
 
+  const { handleKeyPress } = useNumericKeypad({
+    value: targetStr,
+    onChange: setTargetStr,
+    active: step === 2,
+  });
+
   const canStep0 = name.trim().length > 0;
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={step > 0 && step < TOTAL_STEPS ? goBack : undefined} onClose={onClose} onEnter={() => {
+      if (step === 0 && canStep0) goNext();
+      else if (step === 1) goNext();
+      else if (step === 2 && parsedTarget > 0) goNext();
+      else if (step === 3) handleSubmit();
+    }}>
       {/* Step 0: Nombre */}
       {step === 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -84,7 +93,10 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
           </AnimatedGroup>
 
           <Box sx={{ px: 3, pb: 3 }}>
-            <Box onClick={canStep0 ? goNext : undefined} sx={{ bgcolor: canStep0 ? COLOR : alpha(COLOR, 0.3), color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textAlign: 'center', fontSize: '1rem', cursor: canStep0 ? 'pointer' : 'default', userSelect: 'none' }}>Siguiente →</Box>
+            <Button fullWidth variant="contained" disabled={!canStep0} onClick={goNext}
+              sx={{ bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem', '&:hover': { bgcolor: alpha(COLOR, 0.9) }, '&.Mui-disabled': { bgcolor: alpha(COLOR, 0.3), color: 'white' } }}>
+              Siguiente →
+            </Button>
           </Box>
         </Box>
       )}
@@ -112,14 +124,17 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
           </AnimatedGroup>
 
           <Box sx={{ px: 3, pb: 3 }}>
-            <Box onClick={goNext} sx={{ bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textAlign: 'center', fontSize: '1rem', cursor: 'pointer', userSelect: 'none' }}>Siguiente →</Box>
+            <Button fullWidth variant="contained" onClick={goNext}
+              sx={{ bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem', '&:hover': { bgcolor: alpha(COLOR, 0.9) } }}>
+              Siguiente →
+            </Button>
           </Box>
         </Box>
       )}
 
       {/* Step 2: Monto objetivo (keypad) */}
       {step === 2 && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
             <IconButton onClick={goBack} size="small"><ArrowBackIcon fontSize="small" /></IconButton>
             <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'center' }}>Crear fondo</Typography>
@@ -132,7 +147,7 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
             ))}
           </Box>
 
-          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minHeight: 0, overflowY: 'auto' }}>
             <AnimatedItem sx={{ flex: 1, display: 'flex' }}>
               <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', px: 3 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1.5, color: 'text.secondary' }}>MONTO OBJETIVO</Typography>
@@ -146,7 +161,7 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
                 <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
                   {keypadKeys.map((key) => (
                     <Box key={key} component="button" onClick={() => handleKeyPress(key)}
-                      sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, border: 'none', bgcolor: 'transparent', cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) }, '&:active': { bgcolor: alpha(theme.palette.action.hover, 0.6) } }}>
+                      sx={{ height: 'clamp(48px, 7.2vh, 72px)', py: 0, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', bgcolor: 'transparent', cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) }, '&:active': { bgcolor: alpha(theme.palette.action.hover, 0.6) } }}>
                       {key === 'backspace' ? <BackspaceIcon /> : key}
                     </Box>
                   ))}
@@ -155,8 +170,11 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
             </AnimatedItem>
           </AnimatedGroup>
 
-          <Box sx={{ px: 3, pb: 3 }}>
-            <Box onClick={goNext} sx={{ bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textAlign: 'center', fontSize: '1rem', cursor: 'pointer', userSelect: 'none' }}>Revisar</Box>
+          <Box sx={{ px: 3, pb: 3, pt: 1, flexShrink: 0 }}>
+            <Button fullWidth variant="contained" onClick={goNext}
+              sx={{ bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem', '&:hover': { bgcolor: alpha(COLOR, 0.9) } }}>
+              Revisar
+            </Button>
           </Box>
         </Box>
       )}
@@ -177,39 +195,42 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
           </Box>
 
           <Box sx={{ flex: 1, overflow: 'auto', px: 3, pt: 2 }}>
-            <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pb: 2 }}>
               <AnimatedItem>
-                <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Revisar</Typography>
+                <ReviewHeader />
               </AnimatedItem>
 
               <AnimatedItem>
-                <Card variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
-                  <Box sx={{ py: 1.5, px: 2.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                    <Typography variant="caption" color="text.secondary">Nombre</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{name}</Typography>
-                  </Box>
-                  {description ? (
-                    <Box sx={{ py: 1.5, px: 2.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                      <Typography variant="caption" color="text.secondary">Descripción</Typography>
-                      <Typography variant="body2">{description}</Typography>
-                    </Box>
-                  ) : null}
-                  <Box sx={{ py: 1.5, px: 2.5 }}>
-                    <Typography variant="caption" color="text.secondary">Objetivo</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {parsedTarget > 0 ? `$ ${parsedTarget.toLocaleString('es-AR', { minimumFractionDigits: 2 })}` : 'Sin objetivo'}
-                    </Typography>
-                  </Box>
-                </Card>
+                <ReviewSection label="FONDO">
+                  <ReviewInfoList>
+                    <ReviewInfoRow label="Nombre" value={name} />
+                    {description ? <ReviewInfoRow label="Descripción" value={description} /> : null}
+                  </ReviewInfoList>
+                </ReviewSection>
+              </AnimatedItem>
+
+              <AnimatedItem>
+                <ReviewSection label="OBJETIVO">
+                  <ReviewStat
+                    label="Monto objetivo"
+                    value={parsedTarget > 0
+                      ? `$ ${parsedTarget.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
+                      : 'Sin objetivo'}
+                    sub={parsedTarget > 0 ? 'Podés ajustarlo más adelante' : 'El fondo arranca en $ 0'}
+                    color={COLOR}
+                    hero
+                    sx={{ minHeight: 104 }}
+                  />
+                </ReviewSection>
               </AnimatedItem>
             </AnimatedGroup>
           </Box>
 
           <Box sx={{ px: 3, pb: 3, pt: 2 }}>
-            <Box onClick={handleSubmit}
-              sx={{ bgcolor: submitting ? alpha(COLOR, 0.5) : COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textAlign: 'center', fontSize: '1rem', cursor: submitting ? 'default' : 'pointer', userSelect: 'none' }}>
+            <Button fullWidth variant="contained" disabled={submitting} onClick={handleSubmit}
+              sx={{ bgcolor: COLOR, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', fontSize: '1rem', '&:hover': { bgcolor: alpha(COLOR, 0.9) }, '&.Mui-disabled': { bgcolor: alpha(COLOR, 0.5), color: 'white' } }}>
               {submitting ? 'Guardando...' : 'Crear fondo'}
-            </Box>
+            </Button>
           </Box>
         </Box>
       )}
@@ -227,7 +248,7 @@ const CreateFundWizard = ({ onClose, onSuccess }) => {
           )}
         </Box>
       )}
-    </Box>
+    </WizardShell>
   );
 };
 

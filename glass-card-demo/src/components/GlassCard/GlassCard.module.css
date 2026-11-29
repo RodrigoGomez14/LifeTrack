@@ -1,0 +1,158 @@
+/*
+ * GlassCard — seis capas independientes.
+ *
+ * El componente aplica las capas 2 y 3 inline (backdrop-filter) porque la
+ * lente necesita un url(#id) único por instancia. El resto vive acá y se
+ * prende/apaga con clases para que cada capa sea realmente independiente.
+ */
+
+.card {
+  --lg-radius: 28px;
+  --lg-tint: 0.12;
+
+  /* Capa 6 — Tinta: colores exactos del diseño. */
+  --lg-ink-primary: rgb(0 0 0 / 0.86);
+  --lg-ink-secondary: rgb(60 60 67 / 0.7);
+  --lg-ink-blend: normal;
+
+  /* Variables de apoyo para el contenido que se monta adentro. */
+  --lg-track: rgb(0 0 0 / 0.12);
+  --lg-track-fill: rgb(0 0 0 / 0.72);
+  --lg-accent-bg: rgb(12 12 16 / 0.9);
+  --lg-accent-fg: #fff;
+  --lg-accent-ring: rgb(255 255 255 / 0.35);
+  --lg-hover: rgb(0 0 0 / 0.06);
+
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--lg-radius);
+  color: var(--lg-ink-primary);
+
+  /*
+   * Capa 1 (sombra) y capa 5 (rim light) comparten box-shadow. Cada toggle
+   * escribe su propia variable; si está apagada, el fallback es una sombra
+   * transparente y la otra capa sigue funcionando.
+   */
+  box-shadow:
+    var(--lg-shadow, 0 0 0 0 transparent),
+    var(--lg-rim-shadow, 0 0 0 0 transparent);
+  transition:
+    box-shadow 220ms ease,
+    background-color 220ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ── Capa 1: sombra ─────────────────────────────────────────────────────── */
+/* Contacto (0.5px) + elevación difusa. Da apoyo sin ensuciar el vidrio. */
+.shadow {
+  --lg-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.06),
+    0 6px 24px rgb(0 0 0 / 0.08);
+}
+
+/* ── Capa 4: tinte ──────────────────────────────────────────────────────── */
+/* Velo blanco translúcido. La opacidad llega como custom property (6%–22%). */
+.tint {
+  background-color: rgb(255 255 255 / var(--lg-tint));
+}
+
+/* ── Capa 5: rim light ──────────────────────────────────────────────────── */
+/* Dos insets opuestos simulan el canto pulido del vidrio. */
+.rim {
+  --lg-rim-shadow:
+    inset 1.5px 1.5px 1px -1px #fff,
+    inset -1.5px -1.5px 1px -1px rgb(255 255 255 / 0.55);
+}
+
+/* Capa 5 — Brillo radial que cae desde la esquina superior izquierda. */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    at 0 0,
+    rgb(255 255 255 / 0.3),
+    transparent 55%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.rim::before {
+  opacity: 1;
+}
+
+/* ── Capa 6: tinta ──────────────────────────────────────────────────────── */
+/* El contenido usa mix-blend-mode para que el texto se impregne en el vidrio. */
+.ink {
+  --lg-ink-blend: multiply;
+}
+
+.content {
+  position: relative;
+  z-index: 1;
+}
+
+/*
+ * Host del filtro SVG. No usar display:none: algunos navegadores no
+ * resuelven filtros definidos en un SVG que no participa del layout.
+ */
+.filterHost {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ── Variante dark ──────────────────────────────────────────────────────── */
+.dark {
+  --lg-ink-primary: rgb(255 255 255 / 0.92);
+  --lg-ink-secondary: rgb(235 235 245 / 0.68);
+  --lg-ink-blend: normal;
+
+  --lg-track: rgb(255 255 255 / 0.18);
+  --lg-track-fill: rgb(255 255 255 / 0.9);
+  --lg-accent-bg: rgb(246 246 255 / 0.92);
+  --lg-accent-fg: rgb(10 10 14 / 0.9);
+  --lg-accent-ring: rgb(255 255 255 / 0.5);
+  --lg-hover: rgb(255 255 255 / 0.1);
+}
+
+/* La tinta clara se mezcla en screen para no apagarse sobre el vidrio. */
+.dark.ink {
+  --lg-ink-blend: screen;
+}
+
+/* El vidrio oscuro necesita un velo propio para no quedar lechoso. */
+.dark.tint {
+  background-color: rgb(255 255 255 / var(--lg-tint));
+  background-image: linear-gradient(
+    rgb(7 7 10 / 0.32),
+    rgb(7 7 10 / 0.32)
+  );
+}
+
+.dark::before {
+  background: radial-gradient(
+    at 0 0,
+    rgb(255 255 255 / 0.22),
+    transparent 55%
+  );
+}
+
+.dark.shadow {
+  --lg-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.4),
+    0 10px 32px rgb(0 0 0 / 0.42);
+}
+
+.dark.rim {
+  --lg-rim-shadow:
+    inset 1.5px 1.5px 1px -1px rgb(255 255 255 / 0.9),
+    inset -1.5px -1.5px 1px -1px rgb(255 255 255 / 0.35);
+}

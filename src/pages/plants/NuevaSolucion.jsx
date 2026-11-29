@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, Button, Grid,
   Chip, Snackbar, Alert, alpha, TextField,
@@ -9,32 +9,43 @@ import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import BackspaceIcon from '@mui/icons-material/BackspaceOutlined';
 import CheckIcon from '@mui/icons-material/Check';
-import { useStore } from '../../store';
-import { addPlantActivity } from '../../services/plants';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess } from '../../design-system';
-import { checkSearch, getDate } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addPlantActivities } from '../../services/plants';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewSection } from '../../design-system';
+import { getDate } from '../../utils';
+import { isNativeActivationTarget } from '../../utils/keyboard';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import {
+  buildDoseAdjustment,
   getAmbientPlants,
-  getAmbienteSystemVolume,
-  getInitialPlantSelection,
   getRdwcGroups,
+  getRdwcSolutionVolume,
+  getStageWeekInfo,
   isGrowingPlant,
   isHarvestedPlant,
+  isRdwcAmbiente,
+  RDWC_SATELLITE_COUNT,
+  RDWC_SATELLITE_VOLUME,
   sortNutrientsByOrder,
+  usesRdwcSatellites,
 } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
+import WizardShell from '../../components/shared/WizardShell';
+import { useNumericKeypad } from '../../hooks/useNumericKeypad';
 
 const STAGE_COLORS = { Vegetativo: '#43a047', Floracion: '#e53935' };
-const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'];
 
-const parseDateStr = (str) => {
-  if (!str) return null;
-  const parts = String(str).split('/');
-  if (parts.length !== 3) return null;
-  return new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+// Variantes claras del palette de etapas para el título sobre fondo oscuro.
+const STAGE_TITLE_COLORS = {
+  Germinacion: '#ce93d8',
+  Vegetativo: '#81c784',
+  Floracion: '#ef9a9a',
+  'Lavado de Raices': '#4dd0e1',
+  Secado: '#ffb74d',
+  Curado: '#b0bec5',
 };
+const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'backspace'];
 
 // Cantidad con coma decimal y sin ceros de más (1.50 → "1,5").
 const formatQty = (value) => {
@@ -42,25 +53,13 @@ const formatQty = (value) => {
   return String(n).replace('.', ',');
 };
 
-const getStageStartDate = (plant, etapa) => {
-  const map = {
-    Germinacion: plant?.inicioGerminacion || plant?.birthDate,
-    Vegetativo: plant?.inicioVegetativo,
-    Floracion: plant?.inicioFloracion,
-    'Lavado de Raices': plant?.inicioLavado,
-    Secado: plant?.inicioSecado,
-    Curado: plant?.inicioCurado,
-  };
-  return parseDateStr(map[etapa]);
-};
-
 const NuevaSolucion = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
+  const plantId = searchParams.get('plantId') || '';
 
   const activePlants = useMemo(() => userData?.plants?.active
     ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
@@ -68,18 +67,43 @@ const NuevaSolucion = () => {
   const ambientes = useMemo(() => userData?.plants?.ambientes || {}, [userData]);
 
   const [step, setStep] = useState(0);
-  const [selectedPlantIds, setSelectedPlantIds] = useState(() =>
-    getInitialPlantSelection(activePlants, ambientes, plantId)
-  );
+  // Por defecto se prepara la solución para todo el grupo visible: todas las
+  // plantas del ambiente de origen (o todas las que se muestran si no hay
+  // origen). Fuera de RDWC quedan afuera las incompatibles (otra etapa u otra
+  // maceta), que el multiselect muestra deshabilitadas.
+  const [selectedPlantIds, setSelectedPlantIds] = useState(() => {
+    const ambient = getAmbientPlants(activePlants, plantId, { excludeHarvested: true });
+    const origin = activePlants.find((p) => p.id === plantId) || null;
+    if (!origin || isRdwcAmbiente(ambientes, origin.ambienteId)) {
+      return new Set(ambient.map((p) => p.id));
+    }
+    return new Set(
+      ambient
+        .filter((p) => p.etapa === origin.etapa && p.potVolume === origin.potVolume)
+        .map((p) => p.id)
+    );
+  });
   const [nutrientAmounts, setNutrientAmounts] = useState({});
+  // Litros elegidos en "Revisar". `null` = flujo normal (volumen calculado
+  // para la maceta); 2 L se usa para un relleno y recalcula los nutrientes.
+  const [waterLiters, setWaterLiters] = useState(null);
+  // Porcentaje elegido con los presets (25/50/75). Se guarda aparte porque la
+  // dosis se redondea a 2 decimales y la intención del usuario es el porcentaje.
+  const [dosePercents, setDosePercents] = useState({});
   const [editBuffer, setEditBuffer] = useState(null);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
   // Checklist del paso "Revisar": se marca cada nutriente a medida que se agrega.
-  // Vive sólo en la sesión del wizard, no se guarda.
-  const [addedNutrients, setAddedNutrients] = useState(() => new Set());
+  // Se guarda como array para conservar el orden de chequeo: Esc desmarca el
+  // último. Vive sólo en la sesión del wizard, no se guarda.
+  const [checkedNutrientIds, setCheckedNutrientIds] = useState([]);
+  const addedNutrients = useMemo(() => new Set(checkedNutrientIds), [checkedNutrientIds]);
+
+  const submittingRef = useRef(false);
+  const successRef = useRef(null);
+  const loadAnotherRef = useRef(null);
 
   // Ordenados como en /nutrientes: ese orden define los steps del wizard.
   const fertilizantes = useMemo(() => {
@@ -120,7 +144,9 @@ const NuevaSolucion = () => {
   const isRdwc = !!rdwcAmbiente;
 
   const primaryPlant = useMemo(() => {
-    if (isRdwc && originPlant) return originPlant;
+    // La planta de origen manda mientras siga seleccionada: al preseleccionar
+    // todo el grupo no queremos que cambie la etapa/semana de la receta.
+    if (originPlant && (isRdwc || selectedPlantIds.has(originPlant.id))) return originPlant;
     const ids = [...selectedPlantIds];
     if (!ids.length) return originPlant;
     return activePlants.find((p) => p.id === ids[0]) || originPlant;
@@ -154,33 +180,48 @@ const NuevaSolucion = () => {
 
   const rdwcGroups = useMemo(() => getRdwcGroups(ambientPlants, ambientes), [ambientPlants, ambientes]);
 
-  // Litros que se usan para calcular agua y nutrientes. En RDWC es el volumen
-  // total del sistema; si no está cargado, cae a la suma de macetas.
+  // Litros que se usan para calcular agua y nutrientes.
+  // - Fuera de RDWC: el volumen de una maceta (cada planta se riega aparte).
+  // - RDWC de 10 L: un único recipiente compartido de 10 L.
+  // - RDWC de 3 L (4+1): 4 satélites de 3 L + balde central del ambiente.
+  const rdwcSatellites = isRdwc && usesRdwcSatellites(primaryPlant);
+  const centralVolume = Number(rdwcAmbiente?.centralVolume) || 0;
+  const missingCentralVolume = rdwcSatellites && centralVolume <= 0;
+
   const solutionVolume = useMemo(() => {
     if (!isRdwc) return primaryPlant?.potVolume || 0;
-    return getAmbienteSystemVolume(rdwcAmbiente, rdwcPlants) || primaryPlant?.potVolume || 0;
-  }, [isRdwc, rdwcAmbiente, rdwcPlants, primaryPlant]);
+    return getRdwcSolutionVolume(rdwcAmbiente, primaryPlant);
+  }, [isRdwc, rdwcAmbiente, primaryPlant]);
+
+  const rdwcVolumeDetail = !isRdwc
+    ? ''
+    : rdwcSatellites
+      ? `${RDWC_SATELLITE_VOLUME * RDWC_SATELLITE_COUNT} L en satélites + ${centralVolume} L de balde central`
+      : `Recipiente compartido de ${solutionVolume} L`;
+
+  // En "Revisar" el agua se puede ajustar entre el volumen calculado para la
+  // maceta (cambio de solución) y 2 L (relleno). El total de cada nutriente se
+  // calcula con los litros elegidos.
+  const waterOptions = useMemo(() => {
+    if (!(solutionVolume > 0)) return [];
+    return solutionVolume === 2 ? [2] : [solutionVolume, 2];
+  }, [solutionVolume]);
+  const selectedWaterLiters = waterLiters ?? solutionVolume;
+  const isRefill = waterLiters !== null && waterLiters !== solutionVolume;
 
   const mixedStages = isRdwc && new Set(rdwcPlants.map((p) => p.etapa)).size > 1;
 
-  const stageInfo = useMemo(() => {
-    if (!primaryPlant) return null;
-    const etapa = primaryPlant.etapa || '';
-    if (!['Vegetativo', 'Floracion'].includes(etapa)) return { etapa, week: 1, startDate: null, daysIn: 0 };
-    const startDate = getStageStartDate(primaryPlant, etapa);
-    const daysDiff = startDate ? Math.floor((new Date() - startDate) / (1000 * 60 * 60 * 24)) + 1 : 0;
-    const rawWeek = Math.ceil(daysDiff / 7);
-    const maxWeek = etapa === 'Vegetativo' ? 4 : 9;
-    return { etapa, week: Math.min(rawWeek, maxWeek), startDate, daysIn: daysDiff };
-  }, [primaryPlant]);
+  const stageInfo = useMemo(() => getStageWeekInfo(primaryPlant), [primaryPlant]);
 
   const suggestedNutrients = useMemo(() => {
     if (!stageInfo || !primaryPlant) return [];
     const { etapa, week } = stageInfo;
     const planNutrients = userData?.plants?.plan?.[etapa]?.[week]?.nutrients || {};
     // Se recorre la biblioteca (ya ordenada) y no el plan, así el orden de los
-    // pasos es el que se eligió arrastrando en /nutrientes.
+    // pasos es el que se eligió arrastrando en /nutrientes. Los foliares no
+    // forman parte de la solución: se aplican aparte con el wizard Aditivos.
     return fertilizantes
+      .filter((n) => !n.foliar)
       .map((n) => {
         const mlPerL = Number(planNutrients[n.id]?.mlPerL) || 0;
         return mlPerL > 0 ? { ...n, suggestion: mlPerL } : null;
@@ -189,6 +230,15 @@ const NuevaSolucion = () => {
   }, [fertilizantes, stageInfo, primaryPlant, userData]);
 
   const wizardColor = STAGE_COLORS[stageInfo?.etapa] || '#43a047';
+  const stageTitleColor = STAGE_TITLE_COLORS[stageInfo?.etapa] || wizardColor;
+
+  // Título del paso de revisión: la etapa manda. Las semanas sólo aplican a
+  // Vegetativo y Floracion (el resto de las etapas no tiene cronograma semanal).
+  const stageTitle = stageInfo?.etapa
+    ? (['Vegetativo', 'Floracion'].includes(stageInfo.etapa)
+      ? `Semana ${stageInfo.week} - ${stageInfo.etapa}`
+      : stageInfo.etapa)
+    : '';
   const numNutrientSteps = suggestedNutrients.length;
   const totalSteps = 1 + numNutrientSteps + 1;
   const nutrientStepIndex = step - 1;
@@ -207,11 +257,9 @@ const NuevaSolucion = () => {
   };
 
   const toggleAdded = (id) => {
-    setAddedNutrients((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
+    setCheckedNutrientIds((prev) => (
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    ));
   };
 
   // Selección en bloque para RDWC: agrega o quita todo el ambiente de una vez.
@@ -233,18 +281,35 @@ const NuevaSolucion = () => {
     return editBuffer || '0';
   };
 
-  const handleNumpad = (key) => {
-    const currentStr = editBuffer !== null ? editBuffer : getDisplayAmount();
-    if (key === 'backspace') { setEditBuffer(currentStr.slice(0, -1) || ''); return; }
-    if (key === ',') {
-      if (currentStr.includes(',')) return;
-      if (!currentStr || currentStr === '0') { setEditBuffer('0,'); return; }
-      setEditBuffer(currentStr + ','); return;
-    }
-    if (currentStr === '0' && key !== ',') { setEditBuffer(key); return; }
-    if (currentStr.includes(',')) { const d = currentStr.split(',')[1]; if (d.length >= 2) return; }
-    setEditBuffer(currentStr + key);
+  // Atajo de dosis: aplica un porcentaje de la dosis original.
+  const applyDosePercent = (percent) => {
+    if (!currentNutrient) return;
+    const original = Number(currentNutrient.suggestion) || 0;
+    const value = Math.round(original * (percent / 100) * 100) / 100;
+    setDosePercents((prev) => ({ ...prev, [currentNutrient.id]: percent }));
+    setEditBuffer(String(value).replace('.', ','));
   };
+
+  // Si el usuario escribe con el numpad, el porcentaje preset deja de aplicar.
+  const handleDoseInput = (value) => {
+    setEditBuffer(value);
+    if (!currentNutrient) return;
+    setDosePercents((prev) => {
+      if (prev[currentNutrient.id] === undefined) return prev;
+      const next = { ...prev };
+      delete next[currentNutrient.id];
+      return next;
+    });
+  };
+
+  const displayDose = parseFloat(getDisplayAmount().replace(',', '.')) || 0;
+  const activeDosePercent = currentNutrient
+    ? (dosePercents[currentNutrient.id] !== undefined
+      ? dosePercents[currentNutrient.id]
+      : currentNutrient.suggestion > 0
+        ? Math.round((displayDose / currentNutrient.suggestion) * 100)
+        : null)
+    : null;
 
   const handleAdvanceFromNutrient = () => {
     if (!currentNutrient) return;
@@ -254,6 +319,12 @@ const NuevaSolucion = () => {
     goNext();
   };
 
+  const { handleKeyPress: handleNumpad } = useNumericKeypad({
+    value: editBuffer !== null ? editBuffer : getDisplayAmount(),
+    onChange: handleDoseInput,
+    active: step > 0 && step < totalSteps - 1 && !!currentNutrient,
+  });
+
   useEffect(() => {
     if (step > 0 && step < totalSteps - 1) {
       setEditBuffer(null);
@@ -261,34 +332,55 @@ const NuevaSolucion = () => {
   }, [step, totalSteps, suggestedNutrients]);
 
   const handleSubmit = async () => {
-    if (!hasPlants || (isRdwc && solutionVolume <= 0)) return;
+    if (!hasPlants || (isRdwc && solutionVolume <= 0) || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const date = getDate();
       const nutrientList = suggestedNutrients.map((n) => {
-        const dose = nutrientAmounts[n.id] !== undefined ? nutrientAmounts[n.id] : n.suggestion;
+        const appliedDose = nutrientAmounts[n.id] !== undefined ? nutrientAmounts[n.id] : n.suggestion;
+        const adjustment = buildDoseAdjustment({
+          originalDose: n.suggestion,
+          appliedDose,
+          presetPercent: dosePercents[n.id],
+        });
         return {
           name: n.name,
           brand: n.brand || '',
-          quantity: Math.round(dose * solutionVolume * 10) / 10,
-          suggestedDose: `${dose} Ml/L`,
+          quantity: Math.round(adjustment.appliedDose * selectedWaterLiters * 10) / 10,
+          ...adjustment,
+          suggestedDose: `${adjustment.appliedDose} Ml/L`,
         };
       });
-      const waterMl = solutionVolume * 1000;
+      const appliedNutrients = nutrientList.filter((n) => n.quantity > 0);
+      // Registro compacto de los cambios para mostrarlos en /planta sin tener
+      // que recalcular sobre `nutrients`.
+      const doseAdjustments = appliedNutrients
+        .filter((n) => n.edited)
+        .map(({ name, originalDose, appliedDose, dosePercent }) => ({
+          name,
+          originalDose,
+          appliedDose,
+          dosePercent,
+        }));
+      const waterMl = selectedWaterLiters * 1000;
       const data = {
         date,
         type: 'solution',
+        // Indica si la solución se cambió completa o sólo se rellenó el
+        // recipiente con 2 L. Se guarda explícito para no tener que inferirlo
+        // del volumen en el historial.
+        solutionAction: isRefill ? 'relleno' : 'cambio de solucion',
         stage: stageInfo?.etapa || '',
         week: stageInfo?.week || 1,
         potVolume: primaryPlant?.potVolume || 0,
-        ...(isRdwc ? { rdwc: true, systemVolume: solutionVolume } : {}),
-        nutrients: nutrientList.filter((n) => n.quantity > 0),
+        ...(isRdwc ? { rdwc: true } : {}),
+        nutrients: appliedNutrients,
+        doseAdjustments,
         waterVolume: waterMl,
         notes: notes.trim() || '',
       };
-      for (const id of selectedPlantIds) {
-        await addPlantActivity(id, 'irrigations', data);
-      }
+      await addPlantActivities(Array.from(selectedPlantIds), 'irrigations', data);
       setSavedSnapshot({
         nutrients: data.nutrients,
         waterVolume: waterMl,
@@ -299,57 +391,130 @@ const NuevaSolucion = () => {
     } catch {
       setSnack('Error al guardar');
     }
+    submittingRef.current = false;
     setSubmitting(false);
   };
 
-  const handleLoadAnother = () => {
+  const handleLoadAnother = useCallback(() => {
     setStep(0);
     setNutrientAmounts({});
+    setDosePercents({});
     setEditBuffer(null);
+    setWaterLiters(null);
     setNotes('');
     setSavedSnapshot(null);
-    setAddedNutrients(new Set());
-  };
+    setCheckedNutrientIds([]);
+  }, []);
+
+  // En la pantalla de éxito, Enter equivale a "Cargar otra". Al desmontarse
+  // WizardShell el foco puede volver al elemento que abrió el wizard, así que
+  // lo movemos al botón primario; los Enter sobre controles nativos de esta
+  // pantalla (por ejemplo "Volver") se dejan actuar solos.
+  useEffect(() => {
+    if (!savedSnapshot) return undefined;
+    loadAnotherRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key !== 'Enter' || event.defaultPrevented) return;
+      if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (isNativeActivationTarget(target) && successRef.current?.contains(target)) return;
+      event.preventDefault();
+      handleLoadAnother();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [savedSnapshot, handleLoadAnother]);
 
   if (savedSnapshot) {
     const n = savedSnapshot;
     return (
-      <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
-        <AnimatedSuccess color={wizardColor} title="Solucion registrada!">
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-            {n.plantCount > 1 ? `${n.plantCount} plantas` : '1 planta'}
-          </Typography>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center', mb: 1 }}>
-            <Chip label={`${n.waterVolume} ml`} size="small" sx={{ fontWeight: 600 }} />
-          </Box>
-          {n.nutrients?.length > 0 && (
-            <Typography variant="caption" color="text.disabled" sx={{ mb: 1 }}>
-              {n.nutrients.map((nu) => `${nu.name} ${nu.quantity}ml`).join(' · ')}
+      <WizardShell bare onClose={() => navigate(-1)}>
+        <Box ref={successRef} sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+          <AnimatedSuccess color={wizardColor} title="Solucion registrada!">
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+              {n.plantCount > 1 ? `${n.plantCount} plantas` : '1 planta'}
             </Typography>
-          )}
-          {n.notes && <Typography variant="caption" color="text.disabled" sx={{ mb: 3, maxWidth: 280 }}>"{n.notes}"</Typography>}
-          <Button fullWidth variant="contained" size="large" onClick={handleLoadAnother}
-            sx={{ maxWidth: 320, bgcolor: wizardColor, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { filter: 'brightness(0.85)' } }}>
-            Cargar otra
-          </Button>
-          <Button onClick={() => navigate(-1)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver</Button>
-        </AnimatedSuccess>
-      </Box>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center', mb: 1 }}>
+              <Chip label={`${n.waterVolume} ml`} size="small" sx={{ fontWeight: 600 }} />
+            </Box>
+            {n.nutrients?.length > 0 && (
+              <Typography variant="caption" color="text.disabled" sx={{ mb: 1 }}>
+                {n.nutrients.map((nu) => `${nu.name} ${nu.quantity}ml`).join(' · ')}
+              </Typography>
+            )}
+            {n.notes && <Typography variant="caption" color="text.disabled" sx={{ mb: 3, maxWidth: 280 }}>"{n.notes}"</Typography>}
+            <Button ref={loadAnotherRef} fullWidth variant="contained" size="large" onClick={handleLoadAnother}
+              sx={{ maxWidth: 320, bgcolor: wizardColor, color: 'white', borderRadius: 999, py: 1.5, fontWeight: 600, textTransform: 'none', '&:hover': { filter: 'brightness(0.85)' } }}>
+              Cargar otra
+            </Button>
+            <Button onClick={() => navigate(-1)} sx={{ mt: 1, textTransform: 'none', color: 'text.secondary' }}>Volver</Button>
+          </AnimatedSuccess>
+        </Box>
+      </WizardShell>
     );
   }
 
   const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
   // Receta del paso de revisión: sólo lo que efectivamente se va a preparar.
+  // Cada fila conserva la dosis original (la del cronograma) y la aplicada.
   const recipeNutrients = suggestedNutrients
     .map((n) => {
-      const raw = nutrientAmounts[n.id] !== undefined ? nutrientAmounts[n.id] : n.suggestion;
-      return { ...n, dose: Number(raw) || 0 };
+      const appliedDose = nutrientAmounts[n.id] !== undefined ? nutrientAmounts[n.id] : n.suggestion;
+      const adjustment = buildDoseAdjustment({
+        originalDose: n.suggestion,
+        appliedDose,
+        presetPercent: dosePercents[n.id],
+      });
+      return { ...n, dose: adjustment.appliedDose, ...adjustment };
     })
     .filter((n) => n.dose > 0);
 
+  const allRecipeChecked = recipeNutrients.every((n) => addedNutrients.has(n.id));
+  const nextRecipeNutrient = recipeNutrients.find((n) => !addedNutrients.has(n.id)) || null;
+  // Último chequeado que sigue formando parte de la receta (pudo quedar fuera
+  // si se volvió atrás y se cambió una dosis a 0).
+  const recipeIds = new Set(recipeNutrients.map((n) => n.id));
+  const lastCheckedRecipeId = [...checkedNutrientIds].reverse().find((id) => recipeIds.has(id)) || null;
+
+  // Enter en "Revisar" tilda la receta en orden: primero el siguiente
+  // ingrediente pendiente y, cuando ya está todo, guarda la solución.
+  const handleReviewEnter = () => {
+    if (!allRecipeChecked && nextRecipeNutrient) {
+      toggleAdded(nextRecipeNutrient.id);
+      return;
+    }
+    if (allRecipeChecked) handleSubmit();
+  };
+
+  // Esc en "Revisar" desmarca el último ingrediente chequeado. Recién cuando
+  // no queda ninguno, retrocede al paso anterior.
+  const handleBack = () => {
+    if (step === totalSteps - 1 && lastCheckedRecipeId) {
+      setCheckedNutrientIds((prev) => prev.filter((id) => id !== lastCheckedRecipeId));
+      return;
+    }
+    goBack();
+  };
+
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting}
+      bare
+      maxWidth={step === totalSteps - 1 ? 800 : 560}
+      onBack={step > 0 ? handleBack : undefined}
+      onClose={() => navigate(-1)}
+      onEnter={() => {
+        if (step === 0) {
+          if (hasPlants) goNext();
+          return;
+        }
+        if (currentNutrient) {
+          handleAdvanceFromNutrient();
+          return;
+        }
+        if (step === totalSteps - 1) handleReviewEnter();
+      }}
+    >
       <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
         {step > 0 ? <IconButton onClick={goBack} size="small"><ArrowBackIcon /></IconButton> : <Box sx={{ width: 36 }} />}
         <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, textAlign: 'center' }}>Nueva Solucion</Typography>
@@ -368,35 +533,21 @@ const NuevaSolucion = () => {
                 SELECCIONA LAS PLANTAS
               </Typography></AnimatedItem>
 
-              {isRdwc && rdwcAmbiente && (
+              {isRdwc && solutionVolume <= 0 && (
                 <AnimatedItem>
-                  <Box
-                    sx={{
-                      p: 1.5,
-                      mb: 1.5,
-                      borderRadius: 2,
-                      border: `1px solid ${alpha(wizardColor, 0.25)}`,
-                      bgcolor: alpha(wizardColor, 0.06),
-                    }}
-                  >
-                    <Typography variant="caption" sx={{ fontWeight: 700, color: wizardColor, display: 'block' }}>
-                      RDWC · AMBIENTE {rdwcAmbiente.number}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Se registran las {rdwcPlants.length} plantas juntas · {solutionVolume} L de solución.
-                      Tocá cualquier planta para seleccionar o destildar todo el sistema.
-                    </Typography>
-                    {solutionVolume <= 0 && (
-                      <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.5 }}>
-                        Cargá el volumen total del sistema en Ambientes.
-                      </Typography>
-                    )}
-                    {mixedStages && (
-                      <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 0.5 }}>
-                        Hay plantas en distintas etapas. La dosis se calcula con {primaryPlant?.etapa || 'la planta de origen'}.
-                      </Typography>
-                    )}
-                  </Box>
+                  <Typography variant="caption" color="error" sx={{ display: 'block', mb: 1.5 }}>
+                    {missingCentralVolume
+                      ? 'Falta cargar el Vol. RDWC del ambiente.'
+                      : 'Falta el volumen de la maceta.'}
+                  </Typography>
+                </AnimatedItem>
+              )}
+
+              {isRdwc && mixedStages && (
+                <AnimatedItem>
+                  <Typography variant="caption" color="warning.main" sx={{ display: 'block', mb: 1.5 }}>
+                    Plantas en distintas etapas: la dosis usa {primaryPlant?.etapa || 'la planta de origen'}.
+                  </Typography>
                 </AnimatedItem>
               )}
 
@@ -418,28 +569,80 @@ const NuevaSolucion = () => {
         {/* Steps 1..N: Numpad per nutrient */}
         {step > 0 && step < totalSteps - 1 && currentNutrient && (
           <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-            <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+            <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, flex: 1 }}>
               <AnimatedItem sx={{ flex: 1, display: 'flex' }}>
                 <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', px: 3 }}>
-                  <Typography variant="h5" sx={{ fontWeight: 700, mb: 2, textAlign: 'center', px: 2 }}>
+                  <Box
+                    sx={{
+                      px: 1.25,
+                      py: 0.35,
+                      borderRadius: 999,
+                      bgcolor: alpha(stageTitleColor, 0.12),
+                      border: `1px solid ${alpha(stageTitleColor, 0.3)}`,
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.5, color: stageTitleColor }}>
+                      {stageTitle}
+                    </Typography>
+                  </Box>
+                  <Typography variant="h4" sx={{ fontWeight: 800, mt: 1, textAlign: 'center', px: 2, lineHeight: 1.1 }}>
                     {currentNutrient.name}
                   </Typography>
-                  <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', mb: 2 }}>
+                  <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', mt: 0.5, mb: 1, textTransform: 'uppercase', textAlign: 'center' }}>
                     DOSIS (ml/L)
                   </Typography>
-                  <Typography variant="h2" sx={{ fontWeight: 800, color: wizardColor }}>
+                  <Typography variant="h2" sx={{ fontWeight: 800, color: wizardColor, lineHeight: 1.1 }}>
                     {getDisplayAmount()}
                   </Typography>
                   <Typography variant="body2" color="text.secondary">ml</Typography>
+
+                  <Box sx={{ display: 'flex', gap: 1, mt: 1.25 }}>
+                    {[25, 50, 75].map((pct) => {
+                      const active = activeDosePercent === pct;
+                      return (
+                        <Button
+                          key={pct}
+                          size="small"
+                          variant={active ? 'contained' : 'outlined'}
+                          onClick={(event) => {
+                            applyDosePercent(pct);
+                            // Sin foco en el botón, el próximo Enter ejecuta la
+                            // acción del wizard (avanzar) y no reaplica el preset.
+                            event.currentTarget.blur();
+                          }}
+                          sx={{
+                            minWidth: 68,
+                            borderRadius: 999,
+                            fontWeight: 700,
+                            textTransform: 'none',
+                            color: active ? '#fff' : wizardColor,
+                            bgcolor: active ? wizardColor : 'transparent',
+                            borderColor: alpha(wizardColor, 0.5),
+                            '&:hover': {
+                              bgcolor: active ? wizardColor : alpha(wizardColor, 0.08),
+                              borderColor: wizardColor,
+                            },
+                          }}
+                        >
+                          {pct}%
+                        </Button>
+                      );
+                    })}
+                  </Box>
                 </Box>
               </AnimatedItem>
               <AnimatedItem>
-                <Box sx={{ px: 3, pb: 2 }}>
+                <Box sx={{ px: 3, pb: 1 }}>
                   <Grid container spacing={1}>
                     {KEYPAD.map((k) => (
                       <Grid item xs={4} key={k}>
-                        <Button fullWidth onClick={() => handleNumpad(k)}
-                          sx={{ py: 2, fontSize: '1.5rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
+                        <Button fullWidth onClick={(event) => {
+                          handleNumpad(k);
+                          // Igual que en los presets: Enter debe avanzar, no
+                          // volver a pulsar la tecla que quedó enfocada.
+                          event.currentTarget.blur();
+                        }}
+                          sx={{ py: 1.25, fontSize: '1.35rem', color: 'text.primary', fontWeight: 500, '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.4) } }}>
                           {k === 'backspace' ? <BackspaceIcon /> : k}
                         </Button>
                       </Grid>
@@ -454,48 +657,104 @@ const NuevaSolucion = () => {
         {/* Step N+1: Review — receta a preparar */}
         {step === totalSteps - 1 && (
           <Box sx={{ flex: 1, overflow: 'auto', px: 3, pt: 2, pb: 3 }}>
-            <Box sx={{ width: '100%', maxWidth: 560, mx: 'auto' }}>
-              <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <AnimatedItem>
-                  <Box sx={{ textAlign: 'center' }}>
-                    <Typography variant="h6" sx={{ fontWeight: 700 }}>Revisar</Typography>
-                  </Box>
-                </AnimatedItem>
+            <Box sx={{ width: '100%', maxWidth: { xs: 560, md: 740 }, mx: 'auto' }}>
+              {/* En desktop el resumen queda a la izquierda y el checklist a la
+                  derecha, así entra sin scroll en el sheet. En mobile se apila
+                  en el mismo orden de lectura (contexto → receta → nota). */}
+              <AnimatedGroup
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 0.95fr) minmax(0, 1.05fr)' },
+                  gridTemplateAreas: {
+                    xs: '"header" "context" "recipe" "note"',
+                    md: '"header header" "context recipe" "note recipe"',
+                  },
+                  gap: { xs: 2, md: 2.5 },
+                  alignItems: 'start',
+                }}
+              >
+                {stageTitle && (
+                  <AnimatedItem sx={{ gridArea: 'header' }}>
+                    <Typography variant="h4" sx={{ fontWeight: 800, textAlign: 'center', lineHeight: 1.15, color: stageTitleColor }}>
+                      {stageTitle}
+                    </Typography>
+                  </AnimatedItem>
+                )}
 
-                {/* Plantas */}
-                <AnimatedItem>
-                  <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 1 }}>
-                    SE APLICA A
-                  </Typography>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    {selectedPlants.map((p) => (
-                      <Chip key={p.id} label={p.name} size="small"
-                        sx={{ bgcolor: alpha(wizardColor, 0.14), color: wizardColor, fontWeight: 600 }} />
-                    ))}
+                {/* Contexto: plantas + agua */}
+                <AnimatedItem sx={{ gridArea: 'context' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <ReviewSection label="SE APLICA A">
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                        {selectedPlants.map((p) => (
+                          <Chip key={p.id} label={p.name} size="small"
+                            sx={{ bgcolor: alpha(wizardColor, 0.14), color: wizardColor, fontWeight: 600 }} />
+                        ))}
+                      </Box>
+                    </ReviewSection>
+
+                    {/* Base: agua (resumen compacto y editable) */}
+                    <Box sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, bgcolor: alpha(wizardColor, 0.06), px: 2, py: 1.5, textAlign: 'center' }}>
+                      <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 0.5 }}>
+                        PREPARAR
+                      </Typography>
+                      <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                        <Typography variant="h4" sx={{ fontWeight: 800, color: wizardColor, lineHeight: 1 }}>
+                          {formatQty(selectedWaterLiters)} L
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">de agua</Typography>
+                      </Box>
+                      {waterOptions.length > 1 && (
+                        <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, mt: 1.25 }}>
+                          {waterOptions.map((liters) => {
+                            const selected = selectedWaterLiters === liters;
+                            return (
+                              <Button
+                                key={liters}
+                                size="small"
+                                variant={selected ? 'contained' : 'outlined'}
+                                aria-pressed={selected}
+                                onClick={(event) => {
+                                  setWaterLiters(liters);
+                                  // Sin foco en el botón, el próximo Enter sigue
+                                  // el checklist en vez de re-elegir el volumen.
+                                  event.currentTarget.blur();
+                                }}
+                                sx={{
+                                  minWidth: 64,
+                                  borderRadius: 999,
+                                  fontWeight: 700,
+                                  textTransform: 'none',
+                                  color: selected ? '#fff' : wizardColor,
+                                  bgcolor: selected ? wizardColor : 'transparent',
+                                  borderColor: alpha(wizardColor, 0.5),
+                                  '&:hover': {
+                                    bgcolor: selected ? wizardColor : alpha(wizardColor, 0.08),
+                                    borderColor: wizardColor,
+                                  },
+                                }}
+                              >
+                                {formatQty(liters)} L
+                              </Button>
+                            );
+                          })}
+                        </Box>
+                      )}
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+                        {isRefill ? 'Relleno' : 'Cambio de solución'}
+                      </Typography>
+                      {isRdwc && (
+                        <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.5 }}>
+                          {rdwcVolumeDetail} · {rdwcPlants.length} plantas
+                        </Typography>
+                      )}
+                    </Box>
                   </Box>
                 </AnimatedItem>
 
                 {/* Receta */}
-                <AnimatedItem>
+                <AnimatedItem sx={{ gridArea: 'recipe' }}>
                   <Box sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, bgcolor: 'background.paper', overflow: 'hidden' }}>
-                    {/* Base: agua */}
-                    <Box sx={{ px: 2.5, py: 2.5, textAlign: 'center', bgcolor: alpha(wizardColor, 0.06) }}>
-                      <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', display: 'block', mb: 0.5 }}>
-                        PREPARAR
-                      </Typography>
-                      <Typography variant="h4" sx={{ fontWeight: 800, color: wizardColor, lineHeight: 1.1 }}>
-                        {solutionVolume} L
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                        de agua
-                      </Typography>
-                      {isRdwc && (
-                        <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.25 }}>
-                          Volumen total del sistema · {rdwcPlants.length} plantas
-                        </Typography>
-                      )}
-                    </Box>
-
                     {/* Ingredientes, en el orden elegido en /nutrientes */}
                     {recipeNutrients.length === 0 ? (
                       <Typography variant="body2" color="text.secondary" sx={{ px: 2.5, py: 2 }}>
@@ -504,19 +763,29 @@ const NuevaSolucion = () => {
                     ) : (
                       <Box>
                         {recipeNutrients.map((n, i) => {
-                          const total = Math.round(n.dose * solutionVolume * 10) / 10;
+                          const total = Math.round(n.dose * selectedWaterLiters * 10) / 10;
                           const isAdded = addedNutrients.has(n.id);
                           return (
                             <Box
                               key={n.id}
                               role="checkbox"
+                              data-wizard-list-item=""
                               aria-checked={isAdded}
-                              aria-label={`${n.name}, ${formatQty(total)} ml`}
+                              aria-label={`${n.name}, ${formatQty(total)} ml${n.edited && n.dosePercent != null ? ` (${n.dosePercent}% de la dosis original)` : ''}`}
                               tabIndex={0}
                               onClick={() => toggleAdded(n.id)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
+                                // Enter sigue el flujo secuencial del wizard;
+                                // Espacio tilda/destilda este ingrediente.
+                                if (e.key === 'Enter') {
                                   e.preventDefault();
+                                  e.stopPropagation();
+                                  handleReviewEnter();
+                                  return;
+                                }
+                                if (e.key === ' ' || e.key === 'Spacebar') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
                                   toggleAdded(n.id);
                                 }
                               }}
@@ -571,9 +840,32 @@ const NuevaSolucion = () => {
                                 >
                                   {n.name}
                                 </Typography>
-                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2, mt: 0.25 }} noWrap>
-                                  {formatQty(n.dose)} ml/L
-                                </Typography>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap', mt: 0.25 }}>
+                                  {n.edited && (
+                                    <Typography variant="caption" sx={{ color: 'text.disabled', textDecoration: 'line-through', lineHeight: 1.2 }}>
+                                      {formatQty(n.originalDose)} ml/L
+                                    </Typography>
+                                  )}
+                                  <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
+                                    {formatQty(n.dose)} ml/L
+                                  </Typography>
+                                  {n.edited && n.dosePercent != null && (
+                                    <Box
+                                      component="span"
+                                      sx={{
+                                        px: 0.5,
+                                        borderRadius: 999,
+                                        bgcolor: alpha(wizardColor, 0.14),
+                                        color: wizardColor,
+                                        fontWeight: 700,
+                                        fontSize: '0.62rem',
+                                        lineHeight: 1.4,
+                                      }}
+                                    >
+                                      {n.dosePercent}%
+                                    </Box>
+                                  )}
+                                </Box>
                               </Box>
                               <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                                 <Typography
@@ -587,14 +879,6 @@ const NuevaSolucion = () => {
                                 >
                                   {formatQty(total)} ml
                                 </Typography>
-                                {!isRdwc && selectedPlants.length > 1 && (
-                                  <Typography
-                                    variant="caption"
-                                    sx={{ display: 'block', fontWeight: 600, color: 'text.disabled', whiteSpace: 'nowrap', lineHeight: 1.2, mt: 0.25 }}
-                                  >
-                                    {formatQty(Math.round(total * selectedPlants.length * 10) / 10)} ml
-                                  </Typography>
-                                )}
                               </Box>
                             </Box>
                           );
@@ -604,7 +888,7 @@ const NuevaSolucion = () => {
                   </Box>
                 </AnimatedItem>
 
-                <AnimatedItem>
+                <AnimatedItem sx={{ gridArea: 'note' }}>
                   <TextField label="Nota (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)}
                     fullWidth multiline rows={2}
                     placeholder="Ej: Solución para etapa vegetativo..."
@@ -637,7 +921,7 @@ const NuevaSolucion = () => {
       ) : (
         <WizardFooter
           label={`Guardar solucion${selectedPlantIds.size > 1 ? ` (${selectedPlantIds.size})` : ''}`}
-          disabled={!hasPlants || (isRdwc && solutionVolume <= 0)}
+          disabled={!hasPlants || (isRdwc && solutionVolume <= 0) || !allRecipeChecked}
           onClick={handleSubmit}
           loading={submitting}
           color={wizardColor}
@@ -647,7 +931,7 @@ const NuevaSolucion = () => {
       <Snackbar open={!!snack} autoHideDuration={3000} onClose={() => setSnack('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" variant="filled" onClose={() => setSnack('')} sx={{ borderRadius: 2 }}>{snack}</Alert>
       </Snackbar>
-    </Box>
+    </WizardShell>
   );
 };
 

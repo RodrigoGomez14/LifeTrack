@@ -1,14 +1,14 @@
 import React, { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import { Typography, Box } from '@mui/material';
-import Layout from '../../components/layout/Layout';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import DepositFundWizard from '../../components/savings/DepositFundWizard';
 
 const AgregarAFondo = () => {
   const navigate = useNavigate();
   const { fundId } = useParams();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('savingsFunds');
 
   const fund = useMemo(() => {
     if (!fundId || !userData?.savingsFunds?.[fundId]) return null;
@@ -17,22 +17,18 @@ const AgregarAFondo = () => {
 
   if (!fund) {
     return (
-      <Layout title="Agregar" showBack onBack={() => navigate('/ahorros')}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', pt: 8 }}>
-          <Typography color="text.secondary">Fondo no encontrado</Typography>
-        </Box>
-      </Layout>
+      <Box sx={{ display: 'flex', justifyContent: 'center', pt: 8 }}>
+        <Typography color="text.secondary">Fondo no encontrado</Typography>
+      </Box>
     );
   }
 
   return (
-    <Layout title={`Agregar a ${fund.name}`} showBack onBack={() => navigate('/ahorros')}>
-      <DepositFundWizard
-        fund={fund}
-        onClose={() => navigate('/ahorros')}
-        onSuccess={() => navigate('/ahorros')}
-      />
-    </Layout>
+    <DepositFundWizard
+      fund={fund}
+      onClose={() => navigate(paths.savings)}
+      onSuccess={() => navigate(paths.savings)}
+    />
   );
 };
 

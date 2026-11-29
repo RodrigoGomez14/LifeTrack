@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 const AnimatedSuccess = ({ color, title, children }) => {
   const theme = useTheme();
   return (
-    <Box sx={{ position: 'fixed', inset: 0, zIndex: theme.zIndex.modal + 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+    <Box sx={{ position: 'fixed', inset: 0, zIndex: theme.zIndex.modal + 1, bgcolor: 'background.default', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       {/* Contenedor del circulo */}
       <Box sx={{ position: 'relative', width: 96, height: 96, mb: 3, zIndex: 2 }}>
         {/* Halo de luz */}

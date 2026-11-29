@@ -15,17 +15,40 @@ export const GhostStatCard = ({ icon: Icon, label, value, sub, color = 'primary'
         flexDirection: 'column',
         alignItems: 'center',
         textAlign: 'center',
-        py: 1.75,
+        py: { xs: 1.5, md: 1.75 },
         px: 1,
+        minHeight: 96,
         height: '100%',
         ...sx,
       }}
     >
       {Icon && <Icon sx={{ fontSize: 20, color: c, mb: 0.5 }} />}
-      <Typography variant="caption" sx={{ fontWeight: 600, letterSpacing: 0.5, color: 'text.secondary' }}>
+      <Typography
+        variant="caption"
+        sx={{
+          fontWeight: 600,
+          letterSpacing: 0.5,
+          color: 'text.secondary',
+          fontSize: { xs: 11, md: 11 },
+          lineHeight: 1.2,
+        }}
+      >
         {label}
       </Typography>
-      <Typography variant="body1" sx={{ fontWeight: 800, mt: 0.5, color: c, maxWidth: '100%' }} noWrap>
+      <Typography
+        variant="body1"
+        sx={{
+          fontWeight: 800,
+          mt: 0.5,
+          color: c,
+          maxWidth: '100%',
+          fontSize: { xs: '0.95rem', md: '1rem' },
+          lineHeight: 1.2,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
         {value}
       </Typography>
       {sub && (

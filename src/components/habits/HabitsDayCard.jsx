@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Box,
+  ButtonBase,
   Card,
   Typography,
   IconButton,
@@ -67,7 +68,7 @@ const HabitsDayCard = ({ date, events = [], stats = { total: 0, completed: 0, pe
               display: 'block',
               fontWeight: 700,
               letterSpacing: 0.5,
-              fontSize: '0.65rem',
+              fontSize: 11,
               textTransform: 'uppercase',
               lineHeight: 1.2,
               color: isToday ? 'primary.main' : 'text.secondary',
@@ -93,8 +94,8 @@ const HabitsDayCard = ({ date, events = [], stats = { total: 0, completed: 0, pe
                 label="Hoy"
                 size="small"
                 sx={{
-                  height: 18,
-                  fontSize: '0.6rem',
+                  height: 24,
+                  fontSize: 11,
                   fontWeight: 700,
                   bgcolor: alpha(theme.palette.primary.main, 0.1),
                   color: theme.palette.primary.main,
@@ -146,10 +147,11 @@ const HabitsDayCard = ({ date, events = [], stats = { total: 0, completed: 0, pe
                   <Box
                     sx={{
                       px: 2,
-                      py: 1.1,
+                      py: 1.25,
+                      minHeight: 52,
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 1.5,
+                      gap: 1.25,
                       '&:not(:last-child)': { borderBottom: `1px solid ${alpha(theme.palette.divider, 0.6)}` },
                       '&:hover': { bgcolor: alpha(theme.palette.action.hover, 0.3) },
                     }}
@@ -158,18 +160,29 @@ const HabitsDayCard = ({ date, events = [], stats = { total: 0, completed: 0, pe
                       size="small"
                       disabled={isFuture}
                       onClick={() => onToggle(habit.id, event.resource.date)}
+                      aria-label={isCompleted ? `Desmarcar ${habit.name}` : `Completar ${habit.name}`}
                       sx={{
-                        p: 0.25,
+                        width: 40,
+                        height: 40,
+                        p: 0.5,
                         color: isCompleted ? 'success.main' : alpha(theme.palette.text.disabled, 0.6),
                         '&.Mui-disabled': { color: alpha(theme.palette.text.disabled, 0.3) },
                       }}
                     >
-                      {isCompleted ? <CheckCircleIcon fontSize="small" /> : <RadioButtonUncheckedIcon fontSize="small" />}
+                      {isCompleted ? <CheckCircleIcon sx={{ fontSize: 26 }} /> : <RadioButtonUncheckedIcon sx={{ fontSize: 26 }} />}
                     </IconButton>
 
-                    <Box
-                      sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
+                    <ButtonBase
                       onClick={() => onOpenHabit(habit.id)}
+                      sx={{
+                        flex: 1,
+                        minWidth: 0,
+                        minHeight: 44,
+                        justifyContent: 'flex-start',
+                        textAlign: 'left',
+                        borderRadius: 1.5,
+                        '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.light', outlineOffset: 2 },
+                      }}
                     >
                       <Typography
                         variant="body2"
@@ -182,7 +195,7 @@ const HabitsDayCard = ({ date, events = [], stats = { total: 0, completed: 0, pe
                       >
                         {habit.name}
                       </Typography>
-                    </Box>
+                    </ButtonBase>
 
                     <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary', fontSize: '0.7rem' }}>
                       +{points}
@@ -190,15 +203,15 @@ const HabitsDayCard = ({ date, events = [], stats = { total: 0, completed: 0, pe
 
                     <Box
                       sx={{
-                        width: 18,
-                        height: 18,
+                        width: 22,
+                        height: 22,
                         borderRadius: '50%',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         bgcolor: alpha(diffColor, 0.15),
                         color: diffColor,
-                        fontSize: '0.55rem',
+                        fontSize: 11,
                         fontWeight: 700,
                         flexShrink: 0,
                       }}

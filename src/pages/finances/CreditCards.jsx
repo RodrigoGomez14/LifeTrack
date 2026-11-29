@@ -1,15 +1,20 @@
-import React, { useState, useMemo, useRef, useLayoutEffect } from 'react';
+import React, { useMemo, useRef, useLayoutEffect } from 'react';
 import { Box } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, useMotionValue, animate } from 'framer-motion';
 import Layout from '../../components/layout/Layout';
+import { paths, withQuery } from '../../navigation/paths';
+import { useMonthYear } from '../../hooks/useMonthYear';
 import { useStore } from '../../store';
-import { getMonthName } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { useFinanceYears } from '../../hooks/useFinanceYears';
 import {
   getCardClosingDates,
   filterAndSortBillingPeriodTransactions,
-  parseFlexibleDate,
+  getCardMonthDates,
   isBeyondFutureLimit,
+  extractPendingPayments,
+  getPaymentTotal,
 } from '../../components/finances/creditCardsHelpers';
 import MonthNav from '../../components/shared/MonthNav';
 import TarjetasListView from '../../components/finances/TarjetasListView';
@@ -17,8 +22,8 @@ import CreditCardsDesktop from '../../components/finances/CreditCardsDesktop';
 import { useCarouselWidth } from '../../hooks/useCarouselWidth';
 import { useIsDesktop } from '../../hooks/useIsDesktop';
 import { PAGE_MAX_WIDTH } from '../../design-system/layoutTokens';
+import { CAROUSEL_SPRING } from '../../design-system/motionTokens';
 
-const DAYS_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
 const computeMonth = (userData, cards, year, month, rate) => {
   if (!userData?.creditCards || cards.length === 0) return null;
@@ -34,28 +39,11 @@ const computeMonth = (userData, cards, year, month, rate) => {
 
   const cardSummaryDates = {};
   cards.forEach((card) => {
-    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
-    const configured = card.dates?.[monthKey];
-    const closingParsed = configured?.closingDate ? parseFlexibleDate(configured.closingDate) : null;
-    const dueParsed = configured?.dueDate ? parseFlexibleDate(configured.dueDate) : null;
-
-    const closingDay = closingParsed ? closingParsed.getDate() : (card.defaultClosingDay || 10);
-    const dueDay = dueParsed ? dueParsed.getDate() : (card.defaultDueDay || 25);
-
-    let dueMonth = dueParsed ? dueParsed.getMonth() + 1 : month;
-    let dueYear = dueParsed ? dueParsed.getFullYear() : year;
-    if (!dueParsed && dueDay <= closingDay) { dueMonth = month === 12 ? 1 : month + 1; if (month === 12) dueYear = year + 1; }
-
-    const closingDate = closingParsed || new Date(year, month - 1, closingDay);
-    const dueDate = dueParsed || new Date(dueYear, dueMonth - 1, dueDay);
+    // Fechas del período desde la fuente única (mismo criterio que Home).
+    const dates = getCardMonthDates(card, year, month);
     const today = new Date();
     const isFutureMonth = year > today.getFullYear() || (year === today.getFullYear() && month > today.getMonth() + 1);
-    cardSummaryDates[card.id] = {
-      closingDay, dueDay, dueMonth, isFutureMonth,
-      closingLabel: `${DAYS_ES[closingDate.getDay()]} ${closingDay} de ${getMonthName(closingDate.getMonth() + 1)} de ${closingDate.getFullYear()}`,
-      dueLabel: `${DAYS_ES[dueDate.getDay()]} ${dueDay} de ${getMonthName(dueDate.getMonth() + 1)} de ${dueDate.getFullYear()}`,
-      isConfigured: !!(configured?.closingDate && configured?.dueDate),
-    };
+    cardSummaryDates[card.id] = { ...dates, isFutureMonth };
   });
 
   const getCardTotal = (cardId) => { if (!allCardTransactions[cardId]) return 0; return allCardTransactions[cardId].reduce((s, t) => s + t.amount, 0); };
@@ -65,7 +53,8 @@ const computeMonth = (userData, cards, year, month, rate) => {
   const today = new Date();
   const isPastMonth = year < today.getFullYear() || (year === today.getFullYear() && month < today.getMonth() + 1);
   const monthKey = `${year}-${String(month).padStart(2, '0')}`;
-  const paymentTotal = userData?.creditCardPayments?.[monthKey]?.amount || 0;
+  const paymentRecord = userData?.creditCardPayments?.[monthKey];
+  const paymentTotal = getPaymentTotal(paymentRecord);
   const combinedTotal = getAllCardsTotal() + getAllCardsTotalNativeUSD() * rate;
   const displayTotal = isPastMonth && paymentTotal > 0 ? paymentTotal : combinedTotal;
   const isCardPaid = (cardId) => { if (!cardId) return false; return !!userData?.creditCards?.[cardId]?.payments?.[monthKey]; };
@@ -85,26 +74,43 @@ const computeMonth = (userData, cards, year, month, rate) => {
 };
 
 const CreditCards = () => {
-  const { userData, dollarRate } = useStore();
+  const userData = useUserDataSlices('creditCards', 'finances', 'savings', 'creditCardPayments');
+  const dollarRate = useStore((s) => s.dollarRate);
   const navigate = useNavigate();
+  const location = useLocation();
   const isDesktop = useIsDesktop();
 
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const {
+    month: selectedMonth,
+    year: selectedYear,
+    setMonth: setSelectedMonth,
+    setYear: setSelectedYear,
+    setMonthYear,
+  } = useMonthYear();
+
+  // Las cuotas pendientes pueden estar en el año anterior/siguiente.
+  useFinanceYears(selectedYear - 1, selectedYear, selectedYear + 1);
 
   const cards = useMemo(() => {
     if (!userData?.creditCards) return [];
     return Object.keys(userData.creditCards).filter((k) => k !== 'transactions').map((id) => ({ id, ...userData.creditCards[id] }));
   }, [userData]);
 
+  const pendingPayments = useMemo(
+    () => extractPendingPayments(userData?.finances),
+    [userData]
+  );
+
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
   const isDragging = useRef(false);
   const animatingRef = useRef(false);
 
-  const { containerRef, width: panelW, widthRef: panelWRef } = useCarouselWidth();
+  const { containerRef, width: panelW } = useCarouselWidth();
   const panX = useMotionValue(-panelW);
-  useLayoutEffect(() => { panX.set(-panelW); }, [panelW, panX]);
+  // Saltar al centro después de que React commitea el mes nuevo, antes del
+  // paint. Evita el flash del mes anterior al terminar el swipe.
+  useLayoutEffect(() => { panX.jump(-panelW); }, [panelW, panX, selectedMonth, selectedYear]);
 
   const pM = selectedMonth === 1 ? 12 : selectedMonth - 1;
   const pY = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
@@ -116,48 +122,46 @@ const CreditCards = () => {
   const prevData = useMemo(() => computeMonth(userData, cards, pY, pM, rate), [userData, cards, pY, pM, rate]);
   const nextData = useMemo(() => computeMonth(userData, cards, nY, nM, rate), [userData, cards, nY, nM, rate]);
 
-  const openDetail = (cardId) => navigate(`/tarjeta?id=${cardId}`);
-  const openMultiPayment = (m, y) => navigate(`/PagarTarjeta?mes=${m}&anio=${y}`);
-  const openAdd = () => navigate('/nuevaTarjeta');
+  const openDetail = (cardId) => {
+    const from = withQuery(location.pathname, { mes: selectedMonth, anio: selectedYear });
+    navigate(
+      withQuery(paths.card(cardId), { mes: selectedMonth, anio: selectedYear }),
+      { state: { from, focusCardId: cardId } }
+    );
+  };
+  const openMultiPayment = (m, y) => navigate(paths.cardPay({ mes: m, anio: y }));
+  const openAdd = () => navigate(paths.cardNew);
 
   const isNextDisabled = isBeyondFutureLimit(
     selectedMonth === 12 ? selectedYear + 1 : selectedYear,
     selectedMonth === 12 ? 1 : selectedMonth + 1, 3
   );
 
+  // Los controles de período cambian el mes en el mismo frame. Antes se
+  // animaba primero el carrusel y recién después se actualizaba el estado:
+  // eso hacía que la navegación se sintiera con delay. El swipe sigue
+  // animando su propio gesto, pero tocar la tira de meses no espera.
   const handleMonthChange = (m) => {
-    if (isDesktop) { setSelectedMonth(m); return; }
-    if (animatingRef.current) return;
-    const dir = m > selectedMonth ? 1 : -1;
-    const target = dir > 0 ? -panelWRef.current * 2 : 0;
-    animatingRef.current = true;
-    animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
-      panX.jump(-panelWRef.current);
-      animatingRef.current = false;
-      setSelectedMonth(m);
-    });
+    setSelectedMonth(m);
   };
 
   const handleYearChange = (y) => {
-    if (isDesktop) { setSelectedYear(y); return; }
-    if (animatingRef.current) { setSelectedYear(y); return; }
-    const dir = y > selectedYear ? 1 : -1;
-    const target = dir > 0 ? -panelWRef.current * 2 : 0;
-    animatingRef.current = true;
-    animate(panX, target, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
-      panX.jump(-panelWRef.current);
-      animatingRef.current = false;
-      setSelectedYear(y);
-    });
+    setSelectedYear(y);
+  };
+
+  // Salto directo desde el selector de mes: cambia año y mes sin animar
+  // el carrusel paso a paso.
+  const handleJump = (m, y) => {
+    setMonthYear(m, y);
   };
 
   const doPrev = () => {
-    if (selectedMonth === 1) { setSelectedMonth(12); setSelectedYear(selectedYear - 1); }
+    if (selectedMonth === 1) setMonthYear(12, selectedYear - 1);
     else setSelectedMonth(selectedMonth - 1);
   };
   const doNext = () => {
     if (isNextDisabled) return;
-    if (selectedMonth === 12) { setSelectedMonth(1); setSelectedYear(selectedYear + 1); }
+    if (selectedMonth === 12) setMonthYear(1, selectedYear + 1);
     else setSelectedMonth(selectedMonth + 1);
   };
 
@@ -184,22 +188,20 @@ const CreditCards = () => {
     isDragging.current = false;
     const offset = panX.get() + panelW;
     const threshold = panelW * 0.3;
-    if (offset < -threshold) {
+    if (offset < -threshold && !isNextDisabled) {
       animatingRef.current = true;
-      animate(panX, -panelW * 2, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
+      animate(panX, -panelW * 2, CAROUSEL_SPRING).then(() => {
         animatingRef.current = false;
-        panX.jump(-panelW);
         doNext();
       });
     } else if (offset > threshold) {
       animatingRef.current = true;
-      animate(panX, 0, { type: 'spring', stiffness: 200, damping: 28 }).then(() => {
+      animate(panX, 0, CAROUSEL_SPRING).then(() => {
         animatingRef.current = false;
-        panX.jump(-panelW);
         doPrev();
       });
     } else {
-      animate(panX, -panelW, { type: 'spring', stiffness: 300, damping: 30 });
+      animate(panX, -panelW, CAROUSEL_SPRING);
     }
   };
 
@@ -219,13 +221,14 @@ const CreditCards = () => {
         onCardClick={openDetail}
         onAddCard={openAdd}
         onOpenPayment={() => openMultiPayment(month, year)}
+        pendingPayments={year === selectedYear && month === selectedMonth ? pendingPayments : []}
       />
     );
   };
 
   return (
-    <Layout title="Tarjetas">
-      <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} disabledNext={isNextDisabled} />
+    <Layout>
+      <MonthNav year={selectedYear} month={selectedMonth} onYearChange={handleYearChange} onMonthChange={handleMonthChange} onJump={handleJump} disabledNext={isNextDisabled} animateLabel />
 
       {isDesktop ? (
         <CreditCardsDesktop
@@ -233,22 +236,32 @@ const CreditCards = () => {
           userData={userData}
           selectedYear={selectedYear}
           selectedMonth={selectedMonth}
+          initialFocusCardId={location.state?.focusCardId}
           onCardClick={openDetail}
           onAddCard={openAdd}
           onOpenPayment={() => openMultiPayment(selectedMonth, selectedYear)}
+          pendingPayments={pendingPayments}
         />
       ) : (
         <Box onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
           <Box ref={containerRef} sx={{ overflow: 'hidden' }}>
             <motion.div style={{ display: 'flex', x: panX, width: panelW * 3 }}>
-              <Box sx={{ minWidth: panelW, py: 2 }}>
-                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(prevData, pY, pM)}</Box>
+              <Box
+                sx={{ minWidth: panelW, py: 2, contentVisibility: 'auto', containIntrinsicSize: '1px 500px' }}
+                aria-hidden="true"
+                inert=""
+              >
+                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto', px: 2 }}>{renderList(prevData, pY, pM)}</Box>
               </Box>
               <Box sx={{ minWidth: panelW, py: 2 }}>
-                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(curData, selectedYear, selectedMonth)}</Box>
+                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto', px: 2 }}>{renderList(curData, selectedYear, selectedMonth)}</Box>
               </Box>
-              <Box sx={{ minWidth: panelW, py: 2 }}>
-                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto' }}>{renderList(nextData, nY, nM)}</Box>
+              <Box
+                sx={{ minWidth: panelW, py: 2, contentVisibility: 'auto', containIntrinsicSize: '1px 500px' }}
+                aria-hidden="true"
+                inert=""
+              >
+                <Box sx={{ maxWidth: PAGE_MAX_WIDTH, mx: 'auto', px: 2 }}>{renderList(nextData, nY, nM)}</Box>
               </Box>
             </motion.div>
           </Box>

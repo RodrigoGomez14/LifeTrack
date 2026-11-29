@@ -7,6 +7,7 @@ import LocalFloristIcon from '@mui/icons-material/LocalFlorist';
 import ParkIcon from '@mui/icons-material/Park';
 import ForestIcon from '@mui/icons-material/Forest';
 import WavesIcon from '@mui/icons-material/Waves';
+import { selectableProps } from '../../utils/keyboard';
 
 const STAGE_ICONS = {
   Germinacion: SpaIcon, Vegetativo: GrassIcon, Floracion: LocalFloristIcon,
@@ -61,7 +62,18 @@ const PlantMultiSelect = ({ plants, selectedIds, onToggle, color, disabledIds, r
           <Card
             key={p.id}
             variant="outlined"
-            onClick={handleToggle}
+            // Un click con mouse no se queda con el foco: así el siguiente
+            // Enter ejecuta la acción del wizard (avanzar) en vez de volver a
+            // togglear la planta recién elegida. Tab/Space/Enter siguen
+            // funcionando para seleccionar con teclado.
+            onMouseDown={(event) => event.preventDefault()}
+            {...selectableProps({
+              role: 'checkbox',
+              selected: isSelected,
+              disabled: isDisabled,
+              onActivate: handleToggle,
+              label: p.name,
+            })}
             sx={{
               display: 'flex',
               alignItems: 'center',
@@ -80,8 +92,8 @@ const PlantMultiSelect = ({ plants, selectedIds, onToggle, color, disabledIds, r
             }}
           >
             <Avatar sx={{ width: 44, height: 44, bgcolor: alpha(stageColor, isDisabled ? 0.05 : 0.12), color: stageColor, opacity: isDisabled ? 0.4 : 1 }}>
-              {p.profilePhotoUrl ? (
-                <Box component="img" src={p.profilePhotoUrl} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              {p.profilePhotoThumbUrl || p.profilePhotoUrl ? (
+                <Box component="img" src={p.profilePhotoThumbUrl || p.profilePhotoUrl} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               ) : (
                 <StageIcon />
               )}
@@ -108,7 +120,7 @@ const PlantMultiSelect = ({ plants, selectedIds, onToggle, color, disabledIds, r
                 {p.etapa || '?'}{p.potVolume ? ` · ${p.potVolume}L` : ''}{p.quantity > 1 ? ` · x${p.quantity}` : ''}
               </Typography>
             </Box>
-            <Checkbox checked={isSelected} sx={{ color: isSelected ? accent : 'text.disabled' }} />
+            <Checkbox checked={isSelected} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: isSelected ? accent : 'text.disabled' }} />
           </Card>
         );
       })}

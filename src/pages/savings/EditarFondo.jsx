@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { paths } from '../../navigation/paths';
 import {
   Box, Typography, TextField, Button, Card, CardContent, MenuItem,
 } from '@mui/material';
 import Layout from '../../components/layout/Layout';
 import { AnimatedItem } from '../../design-system';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { updateFund } from '../../services/savings';
 
 const FREQ_LABELS = { daily: 'Diario', weekly: 'Semanal', monthly: 'Mensual' };
@@ -14,7 +15,7 @@ const FREQ_OPTIONS = Object.keys(FREQ_LABELS);
 const EditarFondo = () => {
   const navigate = useNavigate();
   const { fundId } = useParams();
-  const { userData } = useStore();
+  const userData = useUserDataSlices('savingsFunds');
 
   const fund = useMemo(() => {
     if (!fundId || !userData?.savingsFunds?.[fundId]) return null;
@@ -37,7 +38,7 @@ const EditarFondo = () => {
 
   if (!fund) {
     return (
-      <Layout title="Editar fondo" showBack onBack={() => navigate('/ahorros')}>
+      <Layout>
         <Box sx={{ display: 'flex', justifyContent: 'center', pt: 8 }}>
           <Typography color="text.secondary">Fondo no encontrado</Typography>
         </Box>
@@ -55,13 +56,13 @@ const EditarFondo = () => {
         frequency: form.frequency,
         target: form.target ? parseFloat(form.target.replace(',', '.')) || null : null,
       });
-      navigate('/ahorros');
+      navigate(paths.savings);
     } catch {}
     setSaving(false);
   };
 
   return (
-    <Layout title="Editar fondo" showBack onBack={() => navigate('/ahorros')}>
+    <Layout>
       <Box sx={{ maxWidth: 480, mx: 'auto', pt: 2, px: 2 }}>
         <AnimatedItem>
           <Card elevation={0} sx={{ borderRadius: 3, border: '1px solid', borderColor: 'divider' }}>
@@ -85,7 +86,7 @@ const EditarFondo = () => {
               inputProps={{ inputMode: 'decimal' }}
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2 } }} />
             <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-              <Button fullWidth variant="outlined" onClick={() => navigate('/ahorros')}
+              <Button fullWidth variant="outlined" onClick={() => navigate(paths.savings)}
                 sx={{ borderRadius: 2, textTransform: 'none' }}>Cancelar</Button>
               <Button fullWidth variant="contained" disabled={!form.name.trim() || saving} onClick={handleSave}
                 sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}>

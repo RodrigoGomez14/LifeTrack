@@ -1,0 +1,58 @@
+rules_version = '2';
+
+// Reglas de Storage.
+// Cada usuario solo puede leer/escribir sus propios archivos.
+// Los paths están unificados por uid, pero se mantienen las tres raíces
+// históricas (profileImages, users y backups) para no romper archivos viejos.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isDelete() {
+      return request.resource == null;
+    }
+
+    function isImage() {
+      // Solo raster: SVG puede contener scripts si se abre directamente.
+      return request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && request.resource.size <= 10 * 1024 * 1024;
+    }
+
+    function isPdf() {
+      return request.resource.contentType == 'application/pdf'
+        && request.resource.size <= 10 * 1024 * 1024;
+    }
+
+    function isJson() {
+      return request.resource.contentType == 'application/json'
+        && request.resource.size <= 50 * 1024 * 1024;
+    }
+
+    match /profileImages/{uid}/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if isOwner(uid) && (isDelete() || isImage());
+    }
+
+    match /users/{uid}/plants/{plantId}/images/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if isOwner(uid) && (isDelete() || isImage());
+    }
+
+    match /users/{uid}/summaries/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if isOwner(uid) && (isDelete() || isPdf());
+    }
+
+    match /backups/{uid}/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if isOwner(uid) && (isDelete() || isJson());
+    }
+
+    // Nada fuera de los paths anteriores.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

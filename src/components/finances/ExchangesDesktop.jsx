@@ -21,6 +21,8 @@ import {
   InsightRow,
   ChartCard,
   DashedAddCard,
+  AnimatedValue,
+  useSkipEnterOnMount,
 } from '../../design-system';
 import {
   computeMonthData,
@@ -30,6 +32,7 @@ import {
   labelFromDate,
   MONTH_NAMES,
 } from './exchangesHelpers';
+import { formatAxisAmount } from '../../utils';
 import ExchangesTransactionsList from './ExchangesTransactionsList';
 
 const RateRow = ({ label, value, color }) => (
@@ -53,6 +56,7 @@ const ExchangesDesktop = ({
   onAdd,
 }) => {
   const theme = useTheme();
+  const skipEnterOnMount = useSkipEnterOnMount();
   const stats = getExchangeStats(monthData);
   const {
     transactions = [],
@@ -100,8 +104,8 @@ const ExchangesDesktop = ({
 
   const hasEvolution = [...evolution.compras, ...evolution.ventas].some((v) => v > 0);
 
-  const chartOptions = {
-    chart: { toolbar: { show: false }, animations: { enabled: true, speed: 300 } },
+  const chartOptions = useMemo(() => ({
+    chart: { toolbar: { show: false }, animations: { enabled: !skipEnterOnMount, speed: 300 } },
     colors: [theme.palette.info.main, theme.palette.warning.main],
     plotOptions: { bar: { columnWidth: '45%', borderRadius: 6 } },
     dataLabels: { enabled: false },
@@ -115,7 +119,7 @@ const ExchangesDesktop = ({
     yaxis: {
       labels: {
         style: { fontSize: '10px', colors: theme.palette.text.secondary },
-        formatter: (v) => `USD ${Math.round(v)}`,
+        formatter: (v) => formatAxisAmount(v, true),
       },
     },
     grid: {
@@ -135,12 +139,12 @@ const ExchangesDesktop = ({
       theme: theme.palette.mode,
       y: { formatter: (v) => formatUSD(v) },
     },
-  };
+  }), [evolution, theme, skipEnterOnMount]);
 
-  const chartSeries = [
+  const chartSeries = useMemo(() => [
     { name: 'Compras', data: evolution.compras },
     { name: 'Ventas', data: evolution.ventas },
-  ];
+  ], [evolution]);
 
   const biggest = transactions.reduce(
     (max, tx) => ((tx.amountUSD || 0) > (max?.amountUSD || 0) ? tx : max),
@@ -174,30 +178,30 @@ const ExchangesDesktop = ({
           hero
           accent={accent}
           label="FLUJO NETO USD"
-          value={netLabel}
+          value={<AnimatedValue value={netLabel} />}
           valueColor={accent}
-          sub={`Volumen ${formatARS(totalCompras + totalVentas)}`}
+          sub={<AnimatedValue value={`Volumen ${formatARS(totalCompras + totalVentas)}`} />}
           icon={<SwapHorizIcon sx={{ fontSize: 16, color: accent }} />}
         />
         <KpiTile
           icon={<ArrowUpwardIcon sx={{ fontSize: 16, color: theme.palette.info.main }} />}
           label="COMPRAS"
-          value={formatARS(totalCompras)}
+          value={<AnimatedValue value={formatARS(totalCompras)} />}
           valueColor={theme.palette.info.main}
-          sub={`${formatUSD(netUSDCompras)} comprados`}
+          sub={<AnimatedValue value={`${formatUSD(netUSDCompras)} comprados`} />}
         />
         <KpiTile
           icon={<ArrowDownwardIcon sx={{ fontSize: 16, color: theme.palette.warning.main }} />}
           label="VENTAS"
-          value={formatARS(totalVentas)}
+          value={<AnimatedValue value={formatARS(totalVentas)} />}
           valueColor={theme.palette.warning.main}
-          sub={`${formatUSD(netUSDVentas)} vendidos`}
+          sub={<AnimatedValue value={`${formatUSD(netUSDVentas)} vendidos`} />}
         />
         <KpiTile
           icon={<ReceiptLongOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary' }} />}
           label="OPERACIONES"
-          value={transactions.length}
-          sub={transactions.length > 0 ? `TC prom. ${formatARS(stats.avgRate)}` : 'Sin operaciones'}
+          value={<AnimatedValue value={transactions.length} />}
+          sub={<AnimatedValue value={transactions.length > 0 ? `TC prom. ${formatARS(stats.avgRate)}` : 'Sin operaciones'} />}
         />
       </Box>
 
@@ -273,17 +277,17 @@ const ExchangesDesktop = ({
 
             <RateRow
               label="TC promedio compra"
-              value={stats.avgCompraRate > 0 ? formatARS(stats.avgCompraRate) : '—'}
+              value={<AnimatedValue value={stats.avgCompraRate > 0 ? formatARS(stats.avgCompraRate) : '—'} align="right" />}
               color={theme.palette.info.main}
             />
             <RateRow
               label="TC promedio venta"
-              value={stats.avgVentaRate > 0 ? formatARS(stats.avgVentaRate) : '—'}
+              value={<AnimatedValue value={stats.avgVentaRate > 0 ? formatARS(stats.avgVentaRate) : '—'} align="right" />}
               color={theme.palette.warning.main}
             />
             <RateRow
               label="Spread"
-              value={stats.avgCompraRate > 0 && stats.avgVentaRate > 0 ? formatARS(stats.spread) : '—'}
+              value={<AnimatedValue value={stats.avgCompraRate > 0 && stats.avgVentaRate > 0 ? formatARS(stats.spread) : '—'} align="right" />}
               color={stats.spread >= 0 ? theme.palette.success.main : theme.palette.error.main}
             />
           </Paper>
@@ -301,10 +305,10 @@ const ExchangesDesktop = ({
               accent={accent}
               icon={<SwapHorizIcon sx={{ fontSize: 18 }} />}
               label="MAYOR OPERACIÓN"
-              value={biggest ? formatUSD(biggest.amountUSD || 0) : '—'}
-              sub={biggest
+              value={<AnimatedValue value={biggest ? formatUSD(biggest.amountUSD || 0) : '—'} align="right" />}
+              sub={<AnimatedValue value={biggest
                 ? `${biggest.operationType === 'Compra' ? 'Compra' : 'Venta'} · ${labelFromDate(biggest.date)}`
-                : 'Sin movimientos'}
+                : 'Sin movimientos'} />}
             />
 
             <Divider />
@@ -313,8 +317,8 @@ const ExchangesDesktop = ({
               accent={accent}
               icon={<EventIcon sx={{ fontSize: 18 }} />}
               label="DÍA DE MAYOR VOLUMEN"
-              value={topDay ? formatARS(topDay.totalARS) : '—'}
-              sub={topDay ? labelFromDate(topDay.date) : 'Sin movimientos'}
+              value={<AnimatedValue value={topDay ? formatARS(topDay.totalARS) : '—'} align="right" />}
+              sub={<AnimatedValue value={topDay ? labelFromDate(topDay.date) : 'Sin movimientos'} />}
             />
 
             <Divider />
@@ -323,10 +327,10 @@ const ExchangesDesktop = ({
               accent={accent}
               icon={<PercentIcon sx={{ fontSize: 18 }} />}
               label="TC MÁXIMO DEL MES"
-              value={bestRate ? formatARS(bestRate.rate) : '—'}
-              sub={bestRate
+              value={<AnimatedValue value={bestRate ? formatARS(bestRate.rate) : '—'} align="right" />}
+              sub={<AnimatedValue value={bestRate
                 ? `${bestRate.tx.operationType === 'Compra' ? 'Compra' : 'Venta'} · ${labelFromDate(bestRate.tx.date)}`
-                : 'Sin movimientos'}
+                : 'Sin movimientos'} />}
             />
           </Paper>
         </Box>

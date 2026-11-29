@@ -1,19 +1,99 @@
-import React, { useMemo } from 'react';
-import { Box, Typography, LinearProgress } from '@mui/material';
-import { useTheme, alpha } from '@mui/material/styles';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, CircularProgress, Typography } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import { useNavigate } from 'react-router-dom';
-import DashboardIcon from '@mui/icons-material/Dashboard';
+import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
+import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
+import TrendingUpIcon from '@mui/icons-material/TrendingUp';
+import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import Layout from '../../components/layout/Layout';
 import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { useFinanceYears } from '../../hooks/useFinanceYears';
 import { useAuth } from '../../hooks/useAuth';
-import { getMonthName } from '../../utils';
-import { getCardClosingDates, filterAndSortBillingPeriodTransactions, parseFlexibleDate } from '../../components/finances/creditCardsHelpers';
-import { AnimatedGroup, AnimatedItem, PageContainer } from '../../design-system';
+import { formatAmount } from '../../utils';
+import { getMonthTotals } from '../../domain/finances/aggregate';
+import { getCardClosingDates, filterAndSortBillingPeriodTransactions, getCardMonthDates, getDaysUntilDate } from '../../components/finances/creditCardsHelpers';
+import { PageContainer, KpiTile, BrandLoader, SectionLabel } from '../../design-system';
 import BirthdayOverlay from '../../components/home/BirthdayOverlay';
 import QuickActions from '../../components/home/QuickActions';
-import FinancesSnapshot from '../../components/home/FinancesSnapshot';
-import CreditCardsGlance from '../../components/home/CreditCardsGlance';
-import FundsGlance from '../../components/home/FundsGlance';
+import {
+  buildFlowMonths,
+  buildCategoryComparison,
+  buildSavingsEvolution,
+  buildSavingsArsTrace,
+  buildFutureCardCommitments,
+  buildFundsFlow,
+} from '../../components/home/homeChartData';
+import { loadSlice } from '../../services/userDataSubscriptions';
+
+// ApexCharts es pesado y los gráficos están below the fold: se cargan en un
+// chunk aparte para no bloquear el primer render del dashboard.
+const HomeChartsSection = lazy(() => import('../../components/home/HomeCharts'));
+
+const ChartFallback = () => (
+  <Box
+    sx={{
+      gridColumn: '1 / -1',
+      minHeight: 230,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+    }}
+  >
+    <CircularProgress size={24} />
+  </Box>
+);
+
+// Los gráficos viven debajo del fold. Recién pedimos el chunk de ApexCharts
+// y las slices extra (fondos y pagos de tarjeta) cuando el bloque está por
+// entrar en viewport. Así Home no bloquea el primer render por gráficos que
+// el usuario puede no llegar a ver.
+const LazyHomeCharts = ({ data }) => {
+  const [visible, setVisible] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (visible) return undefined;
+
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    loadSlice('savingsFunds');
+    loadSlice('creditCardPayments');
+  }, [visible]);
+
+  return (
+    <Box ref={ref}>
+      {visible ? (
+        <Suspense fallback={<ChartFallback />}>
+          <HomeChartsSection data={data} />
+        </Suspense>
+      ) : (
+        <ChartFallback />
+      )}
+    </Box>
+  );
+};
 
 const MONTHS = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -22,61 +102,6 @@ const MONTHS = [
 const DAYS = [
   'Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado',
 ];
-const DAYS_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-
-// Parser tolerante: DD/MM/YYYY o ISO.
-const parseDate = (dateStr) => {
-  if (!dateStr) return null;
-  if (dateStr instanceof Date) return dateStr;
-  try {
-    if (typeof dateStr === 'string' && dateStr.includes('/')) {
-      const [day, month, year] = dateStr.split('/').map(Number);
-      if (!isNaN(day) && !isNaN(month) && !isNaN(year)) {
-        const date = new Date(year, month - 1, day);
-        date.setHours(0, 0, 0, 0);
-        if (!isNaN(date.getTime())) return date;
-      }
-    }
-    const date = new Date(dateStr);
-    date.setHours(0, 0, 0, 0);
-    if (!isNaN(date.getTime())) return date;
-  } catch (e) {
-    // ignore
-  }
-  return null;
-};
-
-// Filtro común: transacciones del mes hasta hoy, opcionalmente excluye ocultas/tarjeta.
-const sumMonthUpToToday = (monthData, today, excludeHidden) => {
-  if (!monthData?.data || !Array.isArray(monthData.data)) return 0;
-  return monthData.data
-    .filter((tx) => {
-      if (excludeHidden && (tx.hiddenFromList || tx.excludeFromTotal)) return false;
-      const txDate = parseDate(tx.date);
-      return txDate && txDate <= today;
-    })
-    .reduce((sum, tx) => sum + (tx.amount || 0), 0);
-};
-
-// Top categorías agrupando transacciones del mes hasta hoy.
-const computeTopCategories = (monthData, today, excludeHidden) => {
-  if (!monthData?.data || !Array.isArray(monthData.data)) return [];
-  const categoryTotals = {};
-  monthData.data
-    .filter((tx) => {
-      if (excludeHidden && (tx.hiddenFromList || tx.excludeFromTotal)) return false;
-      const txDate = parseDate(tx.date);
-      return txDate && txDate <= today;
-    })
-    .forEach((tx) => {
-      const category = tx.category || 'Sin categoría';
-      categoryTotals[category] = (categoryTotals[category] || 0) + (tx.amount || 0);
-    });
-  return Object.entries(categoryTotals)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([category, amount]) => ({ category, amount }));
-};
 
 // ── Helper: datos de tarjetas para un mes específico ──────────────────────
 const computeCardsData = (cardsObj, year, month, monthKey, dollarRate) => {
@@ -99,32 +124,19 @@ const computeCardsData = (cardsObj, year, month, monthKey, dollarRate) => {
     const total = totalARS + totalNativeUSD * rate;
     const paid = !!card.payments?.[monthKey];
 
-    const configured = card.dates?.[monthKey];
-    const closingParsed = configured?.closingDate ? parseFlexibleDate(configured.closingDate) : null;
-    const dueParsed = configured?.dueDate ? parseFlexibleDate(configured.dueDate) : null;
-
-    const closingDay = closingParsed ? closingParsed.getDate() : (card.defaultClosingDay || 10);
-    const dueDay = dueParsed ? dueParsed.getDate() : (card.defaultDueDay || 25);
-
-    // Si hay fechas configuradas, usar su mes/año reales. Si no, el vencimiento cae
-    // en el mes siguiente cuando su día es <= al de cierre.
-    let dueMonth = dueParsed ? dueParsed.getMonth() + 1 : month;
-    let dueYear = dueParsed ? dueParsed.getFullYear() : year;
-    if (!dueParsed && dueDay <= closingDay) {
-      dueMonth = month === 12 ? 1 : month + 1;
-      if (month === 12) dueYear = year + 1;
-    }
-
-    const closingDate = closingParsed || new Date(year, month - 1, closingDay);
-    const dueDate = dueParsed || new Date(dueYear, dueMonth - 1, dueDay);
+    // Fechas del período desde la fuente única (mismo criterio que /tarjetas).
+    const cardDates = getCardMonthDates(card, year, month);
 
     return {
       id: cardId, name: card.name || 'Sin nombre', cardType: card.cardType,
       lastFourDigits: card.lastFourDigits, total, totalNativeUSD, paid,
-      closingDay, closingMonth: month, dueDay, dueMonth,
+      closingDay: cardDates.closingDay, closingMonth: cardDates.closingMonth,
+      dueDay: cardDates.dueDay, dueMonth: cardDates.dueMonth,
       dates: {
-        closingLabel: `${DAYS_SHORT[closingDate.getDay()]} ${closingDay} ${getMonthName(month).substring(0, 3)}`,
-        dueLabel: `${DAYS_SHORT[dueDate.getDay()]} ${dueDay} ${getMonthName(dueMonth).substring(0, 3)}`,
+        closingLabel: cardDates.closingLabelShort,
+        dueLabel: cardDates.dueLabelShort,
+        closingDate: cardDates.closingDate,
+        dueDate: cardDates.dueDate,
       },
     };
   });
@@ -138,7 +150,15 @@ const computeCardsData = (cardsObj, year, month, monthKey, dollarRate) => {
 };
 
 const Home = () => {
-  const { userData, dollarRate } = useStore();
+  const userData = useUserDataSlices(
+    'finances',
+    'savings',
+    'creditCards',
+    'savingsFunds',
+    'creditCardPayments',
+    'config'
+  );
+  const dollarRate = useStore((s) => s.dollarRate);
   const { user } = useAuth();
   const navigate = useNavigate();
   const theme = useTheme();
@@ -162,6 +182,10 @@ const Home = () => {
     return d;
   }, []);
 
+  // El dashboard mira 6 meses: si está a principio de año necesita también
+  // el año anterior. App ya carga estos años al iniciar sesión.
+  useFinanceYears(currentYear, currentYear - 1);
+
   // ── Snapshot: toda la data derivada, computada UNA sola vez ──────────
   const snapshot = useMemo(() => {
     if (!userData?.finances || !userData?.savings) return null;
@@ -169,19 +193,17 @@ const Home = () => {
     const incomeMonth = userData.finances.incomes?.[currentYear]?.months?.[currentMonth];
     const expenseMonth = userData.finances.expenses?.[currentYear]?.months?.[currentMonth];
 
-    const incomeTotal = sumMonthUpToToday(incomeMonth, today, false);
-    const expenseTotal = sumMonthUpToToday(expenseMonth, today, true);
-
-    const incomeCategories = computeTopCategories(incomeMonth, today, false);
-    const expenseCategories = computeTopCategories(expenseMonth, today, true);
+    const incomeTotal = getMonthTotals(incomeMonth, {
+      fallbackRate: dollarRate?.venta,
+      today,
+    }).ars;
+    const expenseTotal = getMonthTotals(expenseMonth, {
+      fallbackRate: dollarRate?.venta,
+      today,
+    }).ars;
 
     const savingsARS = userData.savings.amountARS || 0;
     const savingsUSD = userData.savings.amountUSD || 0;
-
-    const savingsFunds = userData.savingsFunds || {};
-    const fundsList = Object.values(savingsFunds).filter((f) => f.name);
-    const totalFunds = fundsList.reduce((s, f) => s + (f.balance || 0), 0);
-    const fundCount = fundsList.length;
 
     // Credit cards — mostrar mes anterior si no está pago
     const cardsObj = userData.creditCards || {};
@@ -197,19 +219,63 @@ const Home = () => {
     const hasUnpaidPrevious = prevCardsData.cards.some(c => c.total > 0 && !c.paid);
     const cardsData = hasUnpaidPrevious ? prevCardsData : currentCardsData;
 
+    const rate = dollarRate?.venta || 1;
+    const savingsFunds = userData.savingsFunds || {};
+
+    // ── Datos del bloque Análisis ───────────────────────────────────────
+    const flowMonths = buildFlowMonths({
+      finances: userData.finances,
+      currentYear,
+      currentMonth,
+      rate,
+      today,
+    });
+
+    const charts = {
+      flowMonths,
+      categoryComparison: buildCategoryComparison({
+        finances: userData.finances,
+        creditCardPayments: userData.creditCardPayments,
+        currentYear,
+        currentMonth,
+        rate,
+        today,
+      }),
+      savingsEvolution: buildSavingsEvolution({
+        savings: userData.savings,
+        currentYear,
+        currentMonth,
+        currentUSD: savingsUSD,
+      }),
+      savingsArsTrace: buildSavingsArsTrace({
+        savings: userData.savings,
+        currentARS: savingsARS,
+        days: 90,
+        now: currentDate,
+      }),
+      futureCommitments: buildFutureCardCommitments({
+        creditCards: cardsObj,
+        creditCardPayments: userData.creditCardPayments,
+        today,
+      }),
+      fundsFlow: buildFundsFlow({
+        savingsFunds,
+        currentYear,
+        currentMonth,
+      }),
+      hasFunds: Object.keys(savingsFunds).length > 0,
+    };
+
     return {
       incomeTotal,
       expenseTotal,
-      incomeCategories,
-      expenseCategories,
       savingsARS,
       savingsUSD,
-      totalFunds,
-      fundCount,
       cards: cardsData.cards,
       totalPendiente: cardsData.totalPendiente,
+      charts,
     };
-  }, [userData, currentYear, currentMonth, today, dollarRate]);
+  }, [userData, currentDate, currentYear, currentMonth, today, dollarRate]);
 
   const now = new Date();
   const todayLabel = `${DAYS[now.getDay()]} ${now.getDate()} de ${MONTHS[now.getMonth()]} de ${now.getFullYear()}`;
@@ -217,83 +283,194 @@ const Home = () => {
   // ── Loading state ────────────────────────────────────────────────────
   if (!snapshot) {
     return (
-      <Layout title="Home">
-        <Box display="flex" flexDirection="column" alignItems="center" justifyContent="center" minHeight="80vh" p={3}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 90, height: 90, borderRadius: '50%', bgcolor: alpha(theme.palette.primary.main, 0.1), mb: 3 }}>
-            <DashboardIcon color="primary" style={{ fontSize: 50, opacity: 0.7 }} />
-          </Box>
-          <Typography variant="h5" color="primary" align="center" gutterBottom>
-            Cargando dashboard...
-          </Typography>
-          <LinearProgress sx={{ width: '60%', maxWidth: 300, borderRadius: 1, mb: 2 }} color="primary" />
-          <Typography variant="caption" color="textSecondary">
-            Esto solo tomará unos segundos
-          </Typography>
-        </Box>
+      <Layout>
+        <BrandLoader minHeight="80vh" message="Cargando dashboard..." />
       </Layout>
     );
   }
 
+  const cardsDates = snapshot.cards.find((c) => c.dates?.closingLabel && c.dates?.dueLabel)?.dates || null;
+  const closingInfo = getDaysUntilDate(cardsDates?.closingDate, today);
+  const dueInfo = getDaysUntilDate(cardsDates?.dueDate, today);
+  const dueDays = dueInfo.days;
+  const dueDaysLabel = dueInfo.label;
+  const dueDaysColor = dueDays == null
+    ? 'text.secondary'
+    : dueDays < 0
+      ? theme.palette.error.main
+      : dueDays <= 3
+        ? theme.palette.warning.main
+        : 'text.secondary';
+  // El cierre ya pasado es informativo, no una alerta: solo se resalta si está por llegar.
+  const closingDaysColor = closingInfo.days == null || closingInfo.days < 0 || closingInfo.days > 3
+    ? 'text.secondary'
+    : theme.palette.warning.main;
+
   return (
-    <Layout title="Home">
-      <PageContainer>
-        <Box sx={{ mb: 2.5 }}>
-          <Typography variant="h5" fontWeight={800}>{displayName ? `Hola, ${displayName}!` : 'Panel de control'}</Typography>
-          <Typography variant="caption" color="text.secondary">{todayLabel}</Typography>
+    <Layout>
+      <PageContainer wide>
+        <Box sx={{ mb: { xs: 2.5, md: 3 }, px: 0.5 }}>
+          <Typography
+            variant="h5"
+            fontWeight={800}
+            sx={{ fontSize: { xs: '1.45rem', md: '1.5rem' }, letterSpacing: -0.4, lineHeight: 1.2 }}
+          >
+            {displayName ? `Hola, ${displayName}!` : 'Panel de control'}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ fontSize: { xs: 12, md: 12 } }}>
+            {todayLabel}
+          </Typography>
         </Box>
 
-        <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {/* Acciones rápidas */}
-          <AnimatedItem>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', px: 0.5 }}>
-              ACCIONES RÁPIDAS
-            </Typography>
-          </AnimatedItem>
-          <AnimatedItem><QuickActions onNavigate={(route, state) => navigate(route, { state: state || undefined })} /></AnimatedItem>
+        {/* KPIs globales */}
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, 1fr)' },
+            gap: { xs: 1.25, md: 2 },
+            mb: { xs: 2.5, md: 3 },
+          }}
+        >
+          <KpiTile
+            hero
+            accent={theme.palette.secondary.main}
+            label="AHORROS"
+            value={formatAmount(snapshot.savingsARS)}
+            sub={formatAmount(snapshot.savingsUSD, true)}
+            subSx={{ fontSize: '1.05rem', fontWeight: 800, color: theme.palette.primary.main, letterSpacing: 0.3 }}
+            icon={<SavingsOutlinedIcon sx={{ fontSize: 16, color: theme.palette.secondary.main }} />}
+          />
+          <KpiTile
+            icon={<TrendingDownIcon sx={{ fontSize: 16, color: theme.palette.error.main }} />}
+            label="GASTOS"
+            value={formatAmount(snapshot.expenseTotal)}
+            valueColor={theme.palette.error.main}
+          />
+          <KpiTile
+            icon={<TrendingUpIcon sx={{ fontSize: 16, color: theme.palette.success.main }} />}
+            label="INGRESOS"
+            value={formatAmount(snapshot.incomeTotal)}
+            valueColor={theme.palette.success.main}
+          />
+          <KpiTile
+            icon={<CreditCardOutlinedIcon sx={{ fontSize: 16, color: theme.palette.warning.main }} />}
+            label="TARJETAS"
+            value={snapshot.totalPendiente > 0 ? formatAmount(snapshot.totalPendiente) : '—'}
+            valueColor={snapshot.totalPendiente > 0 ? theme.palette.warning.main : undefined}
+            sub={cardsDates ? (
+              <Box
+                component="span"
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: 'auto minmax(0, 1fr)',
+                  columnGap: 0.75,
+                  rowGap: 0.25,
+                  alignItems: 'baseline',
+                  lineHeight: 1.2,
+                }}
+              >
+                <Box
+                  component="span"
+                  title="Cierre"
+                  sx={{
+                    fontSize: '0.68rem',
+                    fontWeight: 600,
+                    letterSpacing: 0.8,
+                    textTransform: 'uppercase',
+                    color: 'text.secondary',
+                  }}
+                >
+                  C
+                </Box>
+                <Box
+                  component="span"
+                  sx={{
+                    display: 'inline-flex',
+                    alignItems: 'baseline',
+                    gap: 0.5,
+                    fontSize: '0.9rem',
+                    fontWeight: 700,
+                    color: 'text.primary',
+                  }}
+                >
+                  {cardsDates.closingLabel}
+                  {closingInfo.label && (
+                    <Box
+                      component="span"
+                      title={
+                        closingInfo.days > 0
+                          ? `Faltan ${closingInfo.days} días para el cierre`
+                          : closingInfo.days === 0
+                            ? 'Cierra hoy'
+                            : `Cerró hace ${Math.abs(closingInfo.days)} días`
+                      }
+                      sx={{
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        color: closingDaysColor,
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      ({closingInfo.label})
+                    </Box>
+                  )}
+                </Box>
+                <Box
+                  component="span"
+                  title="Vencimiento"
+                  sx={{
+                    fontSize: '0.68rem',
+                    fontWeight: 600,
+                    letterSpacing: 0.8,
+                    textTransform: 'uppercase',
+                    color: 'text.secondary',
+                  }}
+                >
+                  V
+                </Box>
+                <Box
+                  component="span"
+                  sx={{
+                    display: 'inline-flex',
+                    alignItems: 'baseline',
+                    gap: 0.5,
+                    fontSize: '0.9rem',
+                    fontWeight: 700,
+                    color: 'text.primary',
+                  }}
+                >
+                  {cardsDates.dueLabel}
+                  {dueDaysLabel && (
+                    <Box
+                      component="span"
+                      title={dueDays > 0 ? `Faltan ${dueDays} días` : dueDays === 0 ? 'Vence hoy' : `Venció hace ${Math.abs(dueDays)} días`}
+                      sx={{
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        color: dueDaysColor,
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      ({dueDaysLabel})
+                    </Box>
+                  )}
+                </Box>
+              </Box>
+            ) : 'Al día'}
+          />
+        </Box>
 
-          {/* Finanzas */}
-          <AnimatedItem>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', px: 0.5 }}>
-              FINANZAS
-            </Typography>
-          </AnimatedItem>
-          <AnimatedItem>
-            <FinancesSnapshot
-              incomeTotal={snapshot.incomeTotal}
-              expenseTotal={snapshot.expenseTotal}
-              savingsARS={snapshot.savingsARS}
-              savingsUSD={snapshot.savingsUSD}
-              incomeCategories={snapshot.incomeCategories}
-              expenseCategories={snapshot.expenseCategories}
-            />
-          </AnimatedItem>
+        {/* Acciones rápidas */}
+        <SectionLabel sx={{ px: 0, mb: 1 }}>Acciones rápidas</SectionLabel>
+        <Box sx={{ mb: { xs: 2.5, md: 3 } }}>
+          <QuickActions onNavigate={(route, state) => navigate(route, { state: state || undefined })} />
+        </Box>
 
-          {/* Tarjetas */}
-          <AnimatedItem>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', px: 0.5 }}>
-              TARJETAS
-            </Typography>
-          </AnimatedItem>
-          <AnimatedItem>
-            <CreditCardsGlance
-              cards={snapshot.cards}
-              totalPendiente={snapshot.totalPendiente}
-            />
-          </AnimatedItem>
-
-          {/* Fondos de ahorro */}
-          <AnimatedItem>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary', px: 0.5 }}>
-              FONDOS DE AHORRO
-            </Typography>
-          </AnimatedItem>
-          <AnimatedItem>
-            <FundsGlance
-              totalFunds={snapshot.totalFunds}
-              fundCount={snapshot.fundCount}
-            />
-          </AnimatedItem>
-        </AnimatedGroup>
+        {/* Análisis */}
+        <SectionLabel sx={{ px: 0, mb: 1.5 }}>Análisis</SectionLabel>
+        <LazyHomeCharts data={snapshot.charts} />
       </PageContainer>
       {isBirthday && !alreadySeen && (
         <BirthdayOverlay onDismiss={() => sessionStorage.setItem('bdaySeen', todayDDMM)} />

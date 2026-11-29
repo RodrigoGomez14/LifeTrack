@@ -71,6 +71,9 @@ export const transferToFund = ({
       date: getDate(),
       amount: -amount,
       newTotal: newSavingsBalance,
+      description: transactionData?.description
+        || (amount > 0 ? 'Depósito a fondo de ahorro' : 'Retiro de fondo de ahorro'),
+      source: 'fundTransfer',
     },
   });
 };

@@ -1,9 +1,6 @@
 import React from 'react';
 import {
   Box,
-  Paper,
-  Typography,
-  Divider,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
@@ -13,10 +10,9 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
-import PaidOutlinedIcon from '@mui/icons-material/PaidOutlined';
-import CategoryOutlinedIcon from '@mui/icons-material/CategoryOutlined';
 
-import { PageContainer, KpiTile, InsightRow } from '../../design-system';
+import { PageContainer, KpiTile, AnimatedValue } from '../../design-system';
+import { APPBAR_SPACE, MONTH_NAV_SPACE } from '../../design-system/layoutTokens';
 import { formatAmount, getMonthName } from '../../utils';
 import FinancesTransactionsList from './FinancesTransactionsList';
 import { FinancesEvolutionChart, FinancesCategoriesChart } from './FinancesCharts';
@@ -24,7 +20,6 @@ import { getMonthKpis } from './financesMetrics';
 
 const FinancesDesktop = ({
   monthlyData,
-  prevMonthlyData,
   monthlyTrendsData,
   dataType,
   selectedYear,
@@ -46,36 +41,6 @@ const FinancesDesktop = ({
     userData,
   });
 
-  const visibleTransactions = (monthlyData?.data || []).filter(
-    (t) => !t.hiddenFromList && !t.excludeFromTotal && !t.isFutureTransaction
-  );
-
-  // Insight 1: mayor movimiento del mes.
-  const biggest = visibleTransactions.reduce(
-    (max, tx) => ((tx.amount || 0) > (max?.amount || 0) ? tx : max),
-    null
-  );
-
-  // Insight 2: proyección de cierre (mes en curso) o días con movimientos.
-  const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
-  const now = new Date();
-  const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
-  const elapsedDays = isCurrentMonth ? now.getDate() : daysInMonth;
-  const projection = isCurrentMonth && total > 0
-    ? (total / Math.max(1, elapsedDays)) * daysInMonth
-    : null;
-  const daysWithMovement = new Set(visibleTransactions.map((t) => t.date).filter(Boolean)).size;
-
-  // Insight 3: categoría que más creció vs mes anterior (o la principal).
-  const growth = (monthlyData?.sortedCategories || [])
-    .map(([name, data]) => {
-      const prev = prevMonthlyData?.categoryData?.[name]?.total || 0;
-      return { name, delta: data.total - prev, hadPrev: prev > 0 };
-    })
-    .filter((g) => g.hadPrev && g.delta > 0)
-    .sort((a, b) => b.delta - a.delta)[0];
-  const topCategory = monthlyData?.sortedCategories?.[0];
-
   const changeColor = percentChange === null
     ? theme.palette.text.secondary
     : (percentChange >= 0 && isExpense) || (percentChange < 0 && !isExpense)
@@ -85,21 +50,31 @@ const FinancesDesktop = ({
   const prevMonthName = getMonthName(selectedMonth === 1 ? 12 : selectedMonth - 1);
 
   const changeValue = percentChange === null ? (
-    '—'
+    <AnimatedValue value="—" />
   ) : (
     <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
       {percentChange >= 0
         ? <ArrowUpwardIcon sx={{ fontSize: 20 }} />
         : <ArrowDownwardIcon sx={{ fontSize: 20 }} />}
-      {Math.abs(percentChange).toFixed(0)}%
+      <AnimatedValue value={`${Math.abs(percentChange).toFixed(0)}%`} />
     </Box>
   );
 
   return (
-    <PageContainer wide>
+    <PageContainer
+      wide
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: { md: 'auto', lg: `calc(100dvh - ${APPBAR_SPACE.sm} - ${MONTH_NAV_SPACE})` },
+        overflow: { md: 'visible', lg: 'hidden' },
+        pb: { md: 8, lg: 2 },
+      }}
+    >
       {/* KPIs del mes */}
       <Box
         sx={{
+          flexShrink: 0,
           display: 'grid',
           gridTemplateColumns: { md: 'repeat(2, 1fr)', lg: '1.35fr 1fr 1fr 1fr' },
           gap: 2,
@@ -110,8 +85,8 @@ const FinancesDesktop = ({
           hero
           accent={accent}
           label={isExpense ? 'TOTAL GASTOS' : 'TOTAL INGRESOS'}
-          value={formatAmount(total)}
-          sub={`= ${formatAmount(totalUSD, true)}`}
+          value={<AnimatedValue value={formatAmount(total)} />}
+          sub={<AnimatedValue value={`= ${formatAmount(totalUSD, true)}`} />}
           icon={isExpense
             ? <TrendingDownIcon sx={{ fontSize: 16, color: accent }} />
             : <TrendingUpIcon sx={{ fontSize: 16, color: accent }} />}
@@ -119,34 +94,42 @@ const FinancesDesktop = ({
         <KpiTile
           icon={<ReceiptLongOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary' }} />}
           label="TRANSACCIONES"
-          value={txCount}
-          sub={`${isExpense ? 'gastos' : 'ingresos'} del mes`}
+          value={<AnimatedValue value={txCount} />}
         />
         <KpiTile
           icon={<CalendarMonthOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary' }} />}
           label="PROMEDIO / DÍA"
-          value={formatAmount(avgPerDay)}
-          sub={`sobre ${days} días`}
+          value={<AnimatedValue value={formatAmount(avgPerDay)} />}
+          sub={<AnimatedValue value={`sobre ${days} días`} />}
         />
         <KpiTile
           icon={<CompareArrowsIcon sx={{ fontSize: 16, color: 'text.secondary' }} />}
           label="VS MES ANTERIOR"
           value={changeValue}
           valueColor={changeColor}
-          sub={`vs. ${prevMonthName}`}
+          sub={<AnimatedValue value={`vs. ${prevMonthName}`} />}
         />
       </Box>
 
-      {/* Lista + análisis */}
+      {/* Lista + análisis (la columna derecha queda fija) */}
       <Box
         sx={{
+          flex: 1,
+          minHeight: 0,
           display: 'grid',
-          alignItems: 'start',
+          alignItems: { md: 'start', lg: 'stretch' },
           gap: 2,
           gridTemplateColumns: { md: '1fr', lg: 'minmax(0, 1.6fr) minmax(300px, 1fr)' },
         }}
       >
-        <Box sx={{ order: { md: 2, lg: 1 } }}>
+        <Box
+          sx={{
+            order: { md: 2, lg: 1 },
+            minHeight: 0,
+            overflowY: { md: 'visible', lg: 'auto' },
+            pr: { lg: 0.5 },
+          }}
+        >
           <FinancesTransactionsList
             embedded
             userData={userData}
@@ -162,10 +145,11 @@ const FinancesDesktop = ({
             order: { md: 1, lg: 2 },
             display: 'flex',
             flexDirection: 'column',
-            gap: 2,
-            alignSelf: 'start',
-            position: { lg: 'sticky' },
-            top: { lg: '80px' },
+            gap: 1.5,
+            minHeight: 0,
+            alignSelf: { md: 'start', lg: 'stretch' },
+            overflowY: { md: 'visible', lg: 'auto' },
+            pr: { lg: 0.5 },
           }}
         >
           <FinancesEvolutionChart
@@ -173,49 +157,10 @@ const FinancesDesktop = ({
             selectedYear={selectedYear}
             selectedMonth={selectedMonth}
             monthlyTrendsData={monthlyTrendsData}
+            height={215}
           />
 
-          <FinancesCategoriesChart dataType={dataType} monthlyData={monthlyData} />
-
-          <Paper variant="outlined" sx={{ borderRadius: 3, p: 2.5 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 1, color: 'text.secondary' }}>
-              INSIGHTS
-            </Typography>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-              Lo que conviene mirar
-            </Typography>
-            <Divider sx={{ my: 1.5 }} />
-
-            <InsightRow
-              accent={accent}
-              icon={<PaidOutlinedIcon sx={{ fontSize: 18 }} />}
-              label={`MAYOR ${isExpense ? 'GASTO' : 'INGRESO'}`}
-              value={biggest ? formatAmount(biggest.amount) : '—'}
-              sub={biggest ? (biggest.category || biggest.description || 'Sin categoría') : 'Sin movimientos'}
-            />
-
-            <Divider />
-
-            <InsightRow
-              accent={accent}
-              icon={<TrendingUpIcon sx={{ fontSize: 18 }} />}
-              label={isCurrentMonth ? 'PROYECCIÓN DE CIERRE' : 'DÍAS CON MOVIMIENTOS'}
-              value={isCurrentMonth ? formatAmount(projection || 0) : daysWithMovement}
-              sub={isCurrentMonth ? `según el ritmo de ${elapsedDays} días` : `de ${daysInMonth} días del mes`}
-            />
-
-            <Divider />
-
-            <InsightRow
-              accent={accent}
-              icon={<CategoryOutlinedIcon sx={{ fontSize: 18 }} />}
-              label={growth ? 'CATEGORÍA QUE MÁS CRECIÓ' : 'CATEGORÍA PRINCIPAL'}
-              value={growth ? `+${formatAmount(growth.delta)}` : (topCategory ? formatAmount(topCategory[1].total) : '—')}
-              sub={growth
-                ? growth.name
-                : (topCategory ? `${topCategory[0]} · ${Math.round(topCategory[1].percentage)}%` : 'Sin datos')}
-            />
-          </Paper>
+          <FinancesCategoriesChart dataType={dataType} monthlyData={monthlyData} height={215} />
         </Box>
       </Box>
     </PageContainer>

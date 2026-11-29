@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, Snackbar, Alert, Button, Chip,
 } from '@mui/material';
@@ -10,15 +10,16 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
 import { updatePlant } from '../../services/plants';
-import { checkSearch, getDate } from '../../utils';
+import { getDate, getTime } from '../../utils';
 import { buildStageChange, getNextStage, getAmbientPlants } from '../../components/plants/plantsHelpers';
 import { STAGES } from '../../components/plants/PlantShared';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStatGrid, ReviewStat, ReviewDateRow } from '../../design-system';
 
 const STEPS = 2;
 
@@ -33,10 +34,8 @@ const formatDate = (date) => {
 const CambiarEtapa = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
-
-  const plantId = checkSearch(location.search);
+  const { plantId } = useParams();
+  const userData = useUserDataSlices('plants');
 
   const activePlants = useMemo(
     () => (userData?.plants?.active
@@ -51,7 +50,12 @@ const CambiarEtapa = () => {
   const currentStage = STAGES.find((s) => s.key === currentStageKey) || STAGES[0];
   const nextStage = next ? STAGES.find((s) => s.key === next.newStage) : null;
 
-  const ambientPlants = useMemo(() => getAmbientPlants(activePlants, plantId), [activePlants, plantId]);
+  // Mismo criterio que los demás wizards: sólo plantas del ambiente de origen
+  // y sin las cosechadas (si el origen ya está en Secado/Curado, queda sólo él).
+  const ambientPlants = useMemo(
+    () => getAmbientPlants(activePlants, plantId, { excludeHarvested: true }),
+    [activePlants, plantId]
+  );
 
   const eligibleIds = useMemo(() => {
     return new Set(
@@ -76,6 +80,8 @@ const CambiarEtapa = () => {
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
 
+  const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
+
   const goNext = () => setStep(1);
   const goBack = () => setStep(0);
 
@@ -95,7 +101,7 @@ const CambiarEtapa = () => {
     try {
       const date = formatDate(changeDate) || getDate();
       const { newStage } = next;
-      const stageUpdate = buildStageChange(currentStageKey, next, date);
+      const stageUpdate = buildStageChange(currentStageKey, next, date, getTime());
       const promises = [];
       for (const id of selectedPlantIds) {
         const plant = activePlants.find((p) => p.id === id);
@@ -142,7 +148,10 @@ const CambiarEtapa = () => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step === 0) { if (selectedPlantIds.size) goNext(); }
+      else if (canSubmit) handleConfirm();
+    }}>
       {savedSnapshot ? renderSuccess() : (
         <>
           <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.5, borderBottom: `1px solid ${theme.palette.divider}` }}>
@@ -170,16 +179,27 @@ const CambiarEtapa = () => {
         )}
 
         {step === 1 && (
-          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Confirmar</Typography></AnimatedItem>
-            <AnimatedItem><ReviewCard color={currentStage.color}>
-              <ReviewRow label="Plantas" value={selectedPlantIds.size} />
-              <ReviewRow label="Etapa actual" color={currentStage.color}>{currentStage.label}</ReviewRow>
-              {nextStage && (
-                <ReviewRow label="Nueva etapa" color={nextStage.color}>{nextStage.label}</ReviewRow>
-              )}
-              <ReviewRow label="Fecha">
-                <Box sx={{ maxWidth: 160 }}>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <AnimatedItem><ReviewHeader title="Confirmar" /></AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {selectedPlants.map((p) => (
+                    <Chip
+                      key={p.id}
+                      label={p.name}
+                      size="small"
+                      sx={{ bgcolor: alpha(currentStage.color, 0.1), color: currentStage.color, fontWeight: 600 }}
+                    />
+                  ))}
+                </Box>
+              </ReviewSection>
+            </AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label="FECHA">
+                <ReviewDateRow>
                   <DatePicker
                     value={changeDate}
                     onChange={(date) => date && setChangeDate(date)}
@@ -190,9 +210,18 @@ const CambiarEtapa = () => {
                       },
                     }}
                   />
-                </Box>
-              </ReviewRow>
-            </ReviewCard></AnimatedItem>
+                </ReviewDateRow>
+              </ReviewSection>
+            </AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label="ETAPA">
+                <ReviewStatGrid>
+                  <ReviewStat label="Etapa actual" value={currentStage.label} color={currentStage.color} valueSx={{ fontSize: '1.15rem' }} />
+                  <ReviewStat label="Nueva etapa" value={nextStage?.label || '—'} color={nextStage?.color || currentStage.color} valueSx={{ fontSize: '1.15rem' }} />
+                </ReviewStatGrid>
+              </ReviewSection>
+            </AnimatedItem>
           </AnimatedGroup>
         )}
       </Box>
@@ -208,7 +237,7 @@ const CambiarEtapa = () => {
       </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

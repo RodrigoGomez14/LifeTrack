@@ -61,14 +61,55 @@ export const generateKey = (relativePath) =>
 export const transaction = (relativePath, transactionFn) =>
   database.ref(userPath(relativePath)).transaction(transactionFn);
 
-// === Suscripción al árbol completo del user ===
+// === Suscripciones al user ===
 
-// Suscribe al nodo raíz del user. El callback recibe el .val() ya desempaquetado
-// (puede ser null si la cuenta es nueva). Devuelve función de cleanup.
-export const subscribeToUserData = (callback) => {
+// Suscribe a un nodo relativo (`expenses`, `plants`, `savings`, etc.). El
+// callback recibe el .val() ya desempaquetado y devuelve el cleanup.
+export const subscribeToUserPath = (relativePath, callback, onError) => {
+  const ref = database.ref(userPath(relativePath));
+  const handler = (snapshot) => callback(snapshot.val());
+  ref.on('value', handler, onError);
+  return () => ref.off('value', handler);
+};
+
+// Suscribe a una query de RTDB. Requiere `.indexOn` para el campo ordenado.
+export const subscribeToUserQuery = (
+  relativePath,
+  { orderByChild, startAt, endAt, limitToLast },
+  callback,
+  onError
+) => {
+  let ref = database.ref(userPath(relativePath));
+  if (orderByChild) ref = ref.orderByChild(orderByChild);
+  if (startAt !== undefined) ref = ref.startAt(startAt);
+  if (endAt !== undefined) ref = ref.endAt(endAt);
+  if (limitToLast !== undefined) ref = ref.limitToLast(limitToLast);
+
+  const handler = (snapshot) => callback(snapshot.val());
+  ref.on('value', handler, onError);
+  return () => ref.off('value', handler);
+};
+
+// Colección completa de un año usando `dateISO` (YYYY-MM-DD). Es la base para
+// dejar de descargar todos los años de una vez.
+export const subscribeToUserCollectionByYear = (relativePath, year, callback, onError) =>
+  subscribeToUserQuery(
+    relativePath,
+    {
+      orderByChild: 'dateISO',
+      startAt: `${year}-01-01`,
+      endAt: `${year}-12-31`,
+    },
+    callback,
+    onError
+  );
+
+// Suscribe al nodo raíz del user. Se mantiene por compatibilidad; la app usa
+// `subscribeToUserPath` para no reconstruir todo el modelo en cada cambio.
+export const subscribeToUserData = (callback, onError) => {
   const uid = requireUid();
   const ref = database.ref(uid);
   const handler = (snapshot) => callback(snapshot.val());
-  ref.on('value', handler);
+  ref.on('value', handler, onError);
   return () => ref.off('value', handler);
 };

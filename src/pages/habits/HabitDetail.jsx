@@ -5,17 +5,18 @@ import { Typography, Button } from '@mui/material';
 import { useParams, useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { PageContainer } from '../../design-system';
+import { paths } from '../../navigation/paths';
 
 const HabitDetailPage = () => {
   const { habitId } = useParams();
   const navigate = useNavigate();
 
-  const handleBack = () => navigate('/Habitos');
+  const handleBack = () => navigate(paths.habits);
 
   // Si no se especificó un ID de hábito en la URL
   if (!habitId) {
     return (
-      <Layout title="Detalle del Hábito" showBack onBack={handleBack}>
+      <Layout>
         <PageContainer sx={{ py: 8, textAlign: 'center' }}>
           <Typography variant="h6" fontWeight={700} gutterBottom>
             Hábito no encontrado
@@ -37,7 +38,7 @@ const HabitDetailPage = () => {
   }
 
   return (
-    <Layout title="Detalle del Hábito" showBack onBack={handleBack}>
+    <Layout>
       <PageContainer>
         <HabitDetail habitId={habitId} />
       </PageContainer>

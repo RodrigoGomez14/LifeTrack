@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, TextField, Card,
   Chip, Checkbox, Snackbar, Alert, Button,
@@ -10,14 +10,15 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { LocalizationProvider, DatePicker } from '@mui/x-date-pickers';
 import { es } from 'date-fns/locale';
-import { useStore } from '../../store';
-import { addPlantActivity } from '../../services/plants';
-import { checkSearch } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addPlantActivities } from '../../services/plants';
+import { selectableProps } from '../../utils/keyboard';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import { getAmbientPlants } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewStat, ReviewDateRow } from '../../design-system';
 
 const COLOR = '#4CAF50';
 const STEPS = 4;
@@ -35,39 +36,39 @@ const PRUNING_TYPES = [
   { value: 'FIM', label: 'Técnica FIM' },
   { value: 'Bajos', label: 'Poda de Bajos' },
   { value: 'Hojas', label: 'Defoliación' },
+  { value: 'LST', label: 'LST' },
 ];
 
 const NuevaPoda = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
-  const dateParam = new URLSearchParams(location.search).get('date') || '';
+  const plantId = searchParams.get('plantId') || '';
 
   const [step, setStep] = useState(0);
   const [selectedPlantIds, setSelectedPlantIds] = useState(new Set(plantId ? [plantId] : []));
   const [pruningType, setPruningType] = useState('');
   const [notes, setNotes] = useState('');
-  const [fecha, setFecha] = useState(() => {
-    if (dateParam) {
-      const [d, m, y] = dateParam.split('/');
-      return new Date(+y, +m - 1, +d);
-    }
-    return new Date();
-  });
+  // La fecha arranca en hoy aunque el wizard se abra desde un día histórico.
+  // Sólo se puede cambiar en el paso de revisión.
+  const [fecha, setFecha] = useState(() => new Date());
   const [submitting, setSubmitting] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
 
   const accentColor = COLOR;
 
-  const activePlants = userData?.plants?.active
-    ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
-    : [];
+  const activePlants = useMemo(
+    () => (userData?.plants?.active
+      ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
+      : []),
+    [userData?.plants?.active]
+  );
 
   const filteredPlants = useMemo(() => getAmbientPlants(activePlants, plantId), [activePlants, plantId]);
+  const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
   const goNext = () => setStep((s) => Math.min(s + 1, STEPS - 1));
   const goBack = () => setStep((s) => Math.max(s - 1, 0));
@@ -87,13 +88,9 @@ const NuevaPoda = () => {
       const data = {
         date: formatDate(fecha),
         type: pruningType,
-        notes: notes.trim() || undefined,
+        notes: notes.trim() || null,
       };
-      const promises = [];
-      for (const id of selectedPlantIds) {
-        promises.push(addPlantActivity(id, 'prunings', data));
-      }
-      await Promise.all(promises);
+      await addPlantActivities(Array.from(selectedPlantIds), 'prunings', data);
       setSavedSnapshot({ pruningType, notes, fecha: formatDate(fecha), accentColor, plantCount: selectedPlantIds.size });
     } catch {
       setSnack('Error al guardar');
@@ -132,7 +129,13 @@ const NuevaPoda = () => {
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={es}>
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step < STEPS - 1) {
+        if (step === 0 && !selectedPlantIds.size) return;
+        if (step === 1 && !pruningType) return;
+        goNext();
+      } else if (selectedPlantIds.size && pruningType) handleSubmit();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -174,7 +177,12 @@ const NuevaPoda = () => {
                         <Card
                           key={opt.value}
                           variant="outlined"
-                          onClick={() => setPruningType(opt.value)}
+                          {...selectableProps({
+                            role: 'radio',
+                            selected: isSel,
+                            onActivate: () => setPruningType(opt.value),
+                            label: opt.label,
+                          })}
                           sx={{
                             display: 'flex',
                             alignItems: 'center',
@@ -190,7 +198,7 @@ const NuevaPoda = () => {
                             '&:hover': { borderColor: alpha(accentColor, 0.5) },
                           }}
                         >
-                          <Checkbox checked={isSel} sx={{ color: isSel ? accentColor : 'text.disabled' }} />
+                          <Checkbox checked={isSel} inputProps={{ tabIndex: -1, 'aria-hidden': true }} sx={{ color: isSel ? accentColor : 'text.disabled' }} />
                           <Typography variant="body2" sx={{ fontWeight: isSel ? 700 : 500 }}>
                             {opt.label}
                           </Typography>
@@ -229,35 +237,64 @@ const NuevaPoda = () => {
             {step === 3 && (
               <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
                 <AnimatedItem>
-                  <Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Revisar</Typography>
+                  <ReviewHeader />
                 </AnimatedItem>
 
                 <AnimatedItem>
-                  <ReviewCard color={accentColor}>
-                    <ReviewRow label="Tipo" color={accentColor}>{PRUNING_TYPES.find((t) => t.value === pruningType)?.label}</ReviewRow>
-                    <ReviewRow label="Plantas" value={selectedPlantIds.size} />
-                    {notes && (
-                      <Box sx={{ py: 2, px: 2.5 }}>
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Nota</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{notes}</Typography>
-                      </Box>
-                    )}
-                    <ReviewRow label="Fecha">
-                      <Box sx={{ maxWidth: 160 }}>
-                        <DatePicker
-                          value={fecha}
-                          onChange={(date) => date && setFecha(date)}
-                          slotProps={{
-                            textField: {
-                              size: 'small',
-                              sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } },
-                            },
+                  <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                      {selectedPlants.map((p) => (
+                        <Chip
+                          key={p.id}
+                          label={p.name}
+                          size="small"
+                          sx={{
+                            bgcolor: alpha(accentColor, 0.1),
+                            color: accentColor,
+                            fontWeight: 600,
                           }}
                         />
-                      </Box>
-                    </ReviewRow>
-                  </ReviewCard>
+                      ))}
+                    </Box>
+                  </ReviewSection>
                 </AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label="FECHA">
+                    <ReviewDateRow>
+                      <DatePicker
+                        value={fecha}
+                        onChange={(date) => date && setFecha(date)}
+                        slotProps={{
+                          textField: {
+                            size: 'small',
+                            sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } },
+                          },
+                        }}
+                      />
+                    </ReviewDateRow>
+                  </ReviewSection>
+                </AnimatedItem>
+
+                <AnimatedItem>
+                  <ReviewSection label="TIPO DE PODA">
+                    <ReviewStat
+                      label="Poda"
+                      value={PRUNING_TYPES.find((t) => t.value === pruningType)?.label || '—'}
+                      color={accentColor}
+                    />
+                  </ReviewSection>
+                </AnimatedItem>
+
+                {notes && (
+                  <AnimatedItem>
+                    <ReviewSection label="NOTA">
+                      <Box sx={{ px: 2, py: 1.5, borderRadius: 2, border: `1px solid ${theme.palette.divider}` }}>
+                        <Typography variant="body2">{notes}</Typography>
+                      </Box>
+                    </ReviewSection>
+                  </AnimatedItem>
+                )}
               </AnimatedGroup>
             )}
           </Box>
@@ -284,7 +321,7 @@ const NuevaPoda = () => {
           </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
     </LocalizationProvider>
   );
 };

@@ -12,7 +12,8 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
-import { AnimatedGroup, AnimatedItem } from '../../design-system';
+import { motion } from 'framer-motion';
+import { useRouteSkipEnter } from '../../design-system/AnimatedCard';
 import { formatARS, formatUSD, labelFromDate } from './exchangesHelpers';
 
 const ExchangesTransactionsList = ({
@@ -22,6 +23,10 @@ const ExchangesTransactionsList = ({
   embedded = false,
 }) => {
   const theme = useTheme();
+  // Señal de la ruta, no el `skipEnter` del panel: queremos animar la primera
+  // entrada de la página, pero no los grupos nuevos al asentar un mes del
+  // carrusel (REPLACE).
+  const skipEnter = useRouteSkipEnter();
 
   if (!dateGroups || dateGroups.length === 0) return null;
 
@@ -33,7 +38,7 @@ const ExchangesTransactionsList = ({
         </Typography>
       </Box>
 
-      <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {dateGroups.map((group) => {
           const groupNetUSD = group.transactions.reduce((sum, tx) => {
             const usd = tx.amountUSD || 0;
@@ -41,7 +46,12 @@ const ExchangesTransactionsList = ({
           }, 0);
 
           return (
-            <Box key={group.date}>
+            <motion.div
+              key={group.date}
+              initial={skipEnter ? false : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+            >
               <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1, px: 0.5 }}>
                 <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.secondary' }}>
                   {labelFromDate(group.date)}
@@ -54,8 +64,7 @@ const ExchangesTransactionsList = ({
                 </Typography>
               </Box>
 
-              <AnimatedItem key={group.date}>
-                <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, overflow: 'hidden' }}>
+              <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, overflow: 'hidden' }}>
                   {group.transactions.map((tx) => {
                     const isCompra = tx.operationType === 'Compra';
                     const txColor = isCompra ? theme.palette.info.main : theme.palette.warning.main;
@@ -127,11 +136,10 @@ const ExchangesTransactionsList = ({
                     );
                   })}
                 </Card>
-              </AnimatedItem>
-            </Box>
+            </motion.div>
           );
         })}
-      </AnimatedGroup>
+      </Box>
     </Box>
   );
 };

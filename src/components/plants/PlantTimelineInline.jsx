@@ -3,14 +3,17 @@ import { Box, Typography, Avatar, alpha } from '@mui/material';
 import OpacityIcon from '@mui/icons-material/Opacity';
 import ContentCutIcon from '@mui/icons-material/ContentCut';
 import BugReportIcon from '@mui/icons-material/BugReport';
+import SpaIcon from '@mui/icons-material/Spa';
 import MoveDownIcon from '@mui/icons-material/MoveDown';
 import ImageIcon from '@mui/icons-material/Image';
 import NoteIcon from '@mui/icons-material/Note';
+import { compareEventsByDateTime } from './plantsHelpers';
 
 const ACTIVITY_META = {
   irrigations: { icon: <OpacityIcon fontSize="small" />, label: 'Riego', color: '#2196F3' },
   prunings: { icon: <ContentCutIcon fontSize="small" />, label: 'Poda', color: '#4CAF50' },
   insecticides: { icon: <BugReportIcon fontSize="small" />, label: 'Insecticida', color: '#FF5722' },
+  additives: { icon: <SpaIcon fontSize="small" />, label: 'Aditivo foliar', color: '#7CB342' },
   transplants: { icon: <MoveDownIcon fontSize="small" />, label: 'Transplante', color: '#9C27B0' },
   images: { icon: <ImageIcon fontSize="small" />, label: 'Foto', color: '#FF9800' },
   logs: { icon: <NoteIcon fontSize="small" />, label: 'Nota', color: '#607D8B' },
@@ -34,7 +37,7 @@ const PlantTimelineInline = ({ plant, limit = 5 }) => {
   const activities = useMemo(() => {
     if (!plant) return [];
     const all = [];
-    const activityKeys = ['irrigations', 'prunings', 'insecticides', 'transplants', 'images', 'logs'];
+    const activityKeys = ['irrigations', 'prunings', 'insecticides', 'additives', 'transplants', 'images', 'logs'];
     activityKeys.forEach((key) => {
       if (plant[key]) {
         Object.entries(plant[key]).forEach(([id, data]) => {
@@ -42,12 +45,9 @@ const PlantTimelineInline = ({ plant, limit = 5 }) => {
         });
       }
     });
-    all.sort((a, b) => {
-      const parse = (d) => { const [dd, mm, yy] = (d || '0/0/0').split('/'); return new Date(+yy, +mm - 1, +dd); };
-      return parse(b.date) - parse(a.date);
-    });
+    all.sort((a, b) => compareEventsByDateTime(b, a));
     return all.slice(0, limit);
-  }, [plant]);
+  }, [plant, limit]);
 
   if (activities.length === 0) {
     return (
@@ -65,6 +65,10 @@ const PlantTimelineInline = ({ plant, limit = 5 }) => {
           ? `${act.quantity || 0}ml${act.ph ? ` · pH ${act.ph}` : ''}${act.ec ? ` · EC ${act.ec}` : ''}`
           : act._type === 'prunings' ? act.type || ''
           : act._type === 'insecticides' ? act.treatmentType || ''
+          : act._type === 'additives'
+            ? (act.aditives || [])
+              .map((a) => `${a.name || 'Aditivo'}${a.mlPerL ? ` ${a.mlPerL} ml/L` : ''}`)
+              .join(', ')
           : act._type === 'transplants' ? `${act.previousPot || '?'}L → ${act.newPot || '?'}L`
           : act._type === 'images' ? (act.description || 'Foto')
           : act.description || act.notes || '';
@@ -83,7 +87,7 @@ const PlantTimelineInline = ({ plant, limit = 5 }) => {
               )}
             </Box>
             <Typography variant="caption" color="text.disabled" sx={{ flexShrink: 0 }}>
-              {relativeTime(act.date)}
+              {relativeTime(act.date)}{act.time ? ` · ${act.time}` : ''}
             </Typography>
           </Box>
         );

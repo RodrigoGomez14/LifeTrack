@@ -26,18 +26,18 @@ const FundTransactionsList = ({ groupsByDate, color }) => {
       </Typography>
 
       <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        {groupsByDate.map((group, gi) => {
+        {groupsByDate.map((group) => {
           const d = group.date;
           const isToday = d.toDateString() === new Date().toDateString();
           const isYesterday = d.toDateString() === new Date(Date.now() - 86400000).toDateString();
           const label = isToday ? 'Hoy' : isYesterday ? 'Ayer' : `${d.getDate()} ${MONTH_NAMES[d.getMonth()].substring(0, 3).toLowerCase()}`;
 
           return (
-            <Box key={gi}>
-              <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1, px: 0.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.secondary' }}>{label}</Typography>
-              </Box>
-              <AnimatedItem key={gi}>
+            <AnimatedItem key={d.getTime()} offsetY={4} duration={0.18}>
+              <Box>
+                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 1, px: 0.5 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.secondary' }}>{label}</Typography>
+                </Box>
                 <Card elevation={0} sx={{ borderRadius: 3, border: `1px solid ${theme.palette.divider}`, overflow: 'hidden' }}>
                   <Box>
                     {group.items.map((tx, ti) => {
@@ -66,8 +66,8 @@ const FundTransactionsList = ({ groupsByDate, color }) => {
                     })}
                   </Box>
                 </Card>
-              </AnimatedItem>
-            </Box>
+              </Box>
+            </AnimatedItem>
           );
         })}
       </AnimatedGroup>

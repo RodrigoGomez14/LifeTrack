@@ -3,7 +3,6 @@ import HomeIcon from '@mui/icons-material/Home';
 import ShoppingBasketIcon from '@mui/icons-material/ShoppingBasket';
 import DirectionsBusIcon from '@mui/icons-material/DirectionsBus';
 import AddCircleIcon from '@mui/icons-material/AddCircle';
-import LocalTaxiIcon from '@mui/icons-material/LocalTaxi';
 import WorkIcon from '@mui/icons-material/Work';
 import PersonIcon from '@mui/icons-material/Person';
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
@@ -41,6 +40,26 @@ export const formatAmount = (amount, isUSD = false) => {
     // Miles (K)
     return `${sign}${symbol}${(absValue / 1000).toFixed(1)}k`;
   }
+};
+
+// Formato compacto para ejes de gráficos: $6M, $600k, USD 1.2M.
+// Evita el clásico "$6000k" cuando el valor ya es un millón.
+export const formatAxisAmount = (amount, isUSD = false) => {
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return '';
+
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  const prefix = isUSD ? 'USD ' : '$';
+  const compact = (n, suffix) => {
+    const rounded = Math.round(n * 10) / 10;
+    return `${sign}${prefix}${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}${suffix}`;
+  };
+
+  if (abs >= 1_000_000_000) return compact(abs / 1_000_000_000, 'B');
+  if (abs >= 1_000_000) return compact(abs / 1_000_000, 'M');
+  if (abs >= 1_000) return compact(abs / 1_000, 'k');
+  return `${sign}${prefix}${Math.round(abs)}`;
 };
 
 // Formatea string raw del teclado ("1500,50" → "$ 1.500,50")
@@ -162,6 +181,13 @@ export const getDate = () =>{
   return `${d}/${m}/${date.getFullYear()}`
 }
 
+// Hora local en formato "HH:mm". Se guarda junto a la fecha de cada actividad
+// de planta para poder ubicarla dentro del día.
+export const getTime = () =>{
+  const date = new Date()
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
 export const convertToDetailedDate = (date) =>{
   const day = date.slice(0,date.indexOf('/'))
   const month = date.slice(date.indexOf('/')+1,-5)
@@ -171,6 +197,253 @@ export const convertToDetailedDate = (date) =>{
   let diasSemana = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"]
   return `${diasSemana[f.getDay()]} ${f.getDate()} de ${meses[f.getMonth()]} de ${f.getFullYear()}`
 }
+
+// ── Fechas ──────────────────────────────────────────────────────────────────
+// Parser tolerante: DD/MM/YYYY, YYYY-MM-DD, ISO con hora/zona (se toma solo la
+// parte de fecha), D-M-YYYY o Date. Construye siempre con componentes locales
+// para que un "2026-03-05" no se corra un día en UTC-3.
+// Devuelve Date o null si no es interpretable.
+export const parseDate = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : new Date(value);
+  if (typeof value !== 'string') return null;
+
+  const trimmed = value.trim();
+
+  // D/M/YYYY
+  if (trimmed.includes('/')) {
+    const [day, month, year] = trimmed.split('/').map((n) => parseInt(n, 10));
+    return new Date(year, month - 1, day);
+  }
+
+  // YYYY-MM-DD o ISO (ej. "2025-09-25T03:00:00.000Z")
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const [, year, month, day] = isoMatch;
+    return new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
+  }
+
+  // D-M-YYYY (variante sin barras)
+  if (/^\d{1,2}-\d{1,2}-\d{4}/.test(trimmed)) {
+    const [day, month, year] = trimmed.split('-').map((n) => parseInt(n, 10));
+    return new Date(year, month - 1, day);
+  }
+
+  const fallback = new Date(trimmed);
+  return isNaN(fallback.getTime()) ? null : fallback;
+};
+
+// Formato canónico de persistencia: YYYY-MM-DD (sin hora ni zona).
+// Toda escritura de fechas de tarjetas debe pasar por acá.
+export const toISODate = (value) => {
+  const d = value instanceof Date ? value : parseDate(value);
+  if (!d || isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// Key de la semana que empieza el lunes (YYYY-MM-DD). La usa la actualización
+// automática semanal de la foto de perfil: una sola actualización por semana.
+export const getWeekStartKey = (value = new Date()) => {
+  const d = value instanceof Date ? new Date(value) : parseDate(value);
+  if (!d || isNaN(d.getTime())) return '';
+  d.setHours(0, 0, 0, 0);
+  const day = d.getDay();
+  d.setDate(d.getDate() - ((day + 6) % 7));
+  return toISODate(d);
+};
+
+// ── Imágenes ────────────────────────────────────────────────────────────────
+// Pipeline único de compresión en cliente. Todo lo que se sube a Storage pasa
+// por acá: menos peso = menos cuota consumida y galerías más rápidas.
+// El canvas descarta además los metadatos EXIF (incluida la geolocalización).
+//
+// El plano cercano se mira con zoom en el visor: necesita más resolución que
+// el resto para que el detalle no se convierta en blur. En vez de bajar la
+// calidad a ciegas, cada toma tiene un presupuesto de bytes y el encoder busca
+// la calidad más alta que entre en ese presupuesto.
+export const PHOTO_PROFILES = {
+  cercano: { maxDimension: 2048, maxBytes: 500 * 1024 },
+  lejano: { maxDimension: 1600, maxBytes: 280 * 1024 },
+  raices: { maxDimension: 1280, maxBytes: 180 * 1024 },
+};
+const DEFAULT_PHOTO_PROFILE = PHOTO_PROFILES.lejano;
+const PHOTO_MAX_QUALITY = 0.9;
+const PHOTO_MIN_QUALITY = 0.6;
+const THUMB_MAX_DIMENSION = 320;
+const THUMB_QUALITY = 0.75;
+const PROFILE_MAX_DIMENSION = 400;
+const PROFILE_QUALITY = 0.8;
+
+const createCanvas = (width, height) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+};
+
+const drawResized = (source, width, height) => {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvas;
+};
+
+// Bajar 12 MP a 2 MP en un solo drawImage pierde microcontraste y genera
+// aliasing. Para fotos grandes reducimos en pasos de 2x; para thumbnails y
+// perfiles (400 px) la pasada directa alcanza y evita canvas intermedios.
+const resizeImage = (image, maxDimension) => {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  const scale = Math.min(1, maxDimension / Math.max(width, height));
+  const targetWidth = Math.max(1, Math.round(width * scale));
+  const targetHeight = Math.max(1, Math.round(height * scale));
+
+  let source = image;
+  let sourceWidth = width;
+  let sourceHeight = height;
+  let passes = 0;
+  if (maxDimension >= 1024) {
+    while (
+      passes < 2
+      && Math.max(sourceWidth, sourceHeight) / 2 >= Math.max(targetWidth, targetHeight)
+    ) {
+      sourceWidth = Math.round(sourceWidth / 2);
+      sourceHeight = Math.round(sourceHeight / 2);
+      source = drawResized(source, sourceWidth, sourceHeight);
+      passes += 1;
+    }
+  }
+
+  return drawResized(source, targetWidth, targetHeight);
+};
+
+const encodeCanvas = (canvas, type, quality) =>
+  new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+
+// Safari (iOS incluido) NO encodea WebP en canvas: devuelve PNG en silencio e
+// ignora el parámetro de calidad. Detectamos el soporte una sola vez con un
+// canvas de 1x1 para no generar un PNG gigante en cada foto; si no hay WebP,
+// caemos a JPEG, que todos los navegadores encodean respetando la calidad.
+let webpEncodeSupportPromise;
+const canEncodeWebp = () => {
+  if (!webpEncodeSupportPromise) {
+    webpEncodeSupportPromise = encodeCanvas(createCanvas(1, 1), 'image/webp', 0.8)
+      .then((blob) => blob?.type === 'image/webp');
+  }
+  return webpEncodeSupportPromise;
+};
+
+// Busca la calidad más alta que entre en el presupuesto.
+const encodeToBudget = async (canvas, maxBytes) => {
+  const tryType = async (type) => {
+    const ceiling = await encodeCanvas(canvas, type, PHOTO_MAX_QUALITY);
+    if (!ceiling || ceiling.type !== type) return null;
+    if (ceiling.size <= maxBytes) return ceiling;
+
+    let low = PHOTO_MIN_QUALITY;
+    let high = PHOTO_MAX_QUALITY;
+    let best = null;
+
+    // 4 pasos alcanzan para elegir la calidad con ~2% de precisión.
+    for (let i = 0; i < 4; i += 1) {
+      const quality = (low + high) / 2;
+      const candidate = await encodeCanvas(canvas, type, quality);
+      if (!candidate) break;
+      if (candidate.size <= maxBytes) {
+        best = candidate;
+        low = quality;
+      } else {
+        high = quality;
+      }
+    }
+
+    if (best) return best;
+
+    // Ni con el piso entra: preferimos una toma algo más pesada antes que
+    // seguir bajando la calidad y destruir el detalle.
+    return encodeCanvas(canvas, type, low);
+  };
+
+  if (await canEncodeWebp()) {
+    const webp = await tryType('image/webp');
+    if (webp) return webp;
+  }
+
+  const jpeg = await tryType('image/jpeg');
+  if (jpeg) return jpeg;
+
+  throw new Error('No se pudo comprimir la imagen');
+};
+
+const drawToBlob = async (image, maxDimension, quality) => {
+  const canvas = resizeImage(image, maxDimension);
+
+  let webp;
+  if (await canEncodeWebp()) {
+    webp = await encodeCanvas(canvas, 'image/webp', quality);
+    if (webp?.type === 'image/webp') return webp;
+  }
+
+  const jpeg = await encodeCanvas(canvas, 'image/jpeg', quality);
+  return jpeg || webp;
+};
+
+// Extensión real del blob resultante (varía según lo que soporte el navegador).
+export const imageExtension = (blob) => {
+  if (blob?.type === 'image/jpeg') return 'jpg';
+  if (blob?.type === 'image/png') return 'png';
+  return 'webp';
+};
+
+// Decodifica un Blob en un <img>. Usa objectURL (no base64) y lo libera al cargar.
+const loadImage = (blob) =>
+  new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Imagen inválida')); };
+    image.src = url;
+  });
+
+const replaceExtension = (name, ext) => {
+  const base = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
+  return `${base}.${ext}`;
+};
+
+// Foto de planta: devuelve la versión completa (con el perfil de la toma) y
+// el thumbnail de grilla.
+export const compressPhoto = async (blob, shotKey) => {
+  const image = await loadImage(blob);
+  const profile = PHOTO_PROFILES[shotKey] || DEFAULT_PHOTO_PROFILE;
+  const [full, thumb] = await Promise.all([
+    encodeToBudget(resizeImage(image, profile.maxDimension), profile.maxBytes),
+    drawToBlob(image, THUMB_MAX_DIMENSION, THUMB_QUALITY),
+  ]);
+  return { full, thumb };
+};
+
+// Foto de perfil: un solo archivo chico, con nombre y tipo reales.
+export const compressProfilePhoto = async (file) => {
+  const image = await loadImage(file);
+  const blob = await drawToBlob(image, PROFILE_MAX_DIMENSION, PROFILE_QUALITY);
+  return new File([blob], replaceExtension(file.name || 'profile', imageExtension(blob)), { type: blob.type });
+};
+
+export const blobToDataUrl = (blob) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+    reader.readAsDataURL(blob);
+  });
+
+export const formatFileSize = (bytes) => {
+  if (!bytes) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 
   

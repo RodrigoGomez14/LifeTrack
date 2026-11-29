@@ -1,21 +1,22 @@
 import React, { useState, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, IconButton, TextField, Card,
   Chip, Snackbar, Alert, Button,
 } from '@mui/material';
-import { useTheme } from '@mui/material/styles';
+import { useTheme, alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddIcon from '@mui/icons-material/Add';
-import { useStore } from '../../store';
-import { addPlantActivity } from '../../services/plants';
-import { checkSearch, getDate } from '../../utils';
+import { useUserDataSlices } from '../../hooks/useUserDataSlices';
+import { addPlantActivities } from '../../services/plants';
+import { getDate } from '../../utils';
 import PlantMultiSelect from '../../components/plants/PlantMultiSelect';
 import { getAmbientPlants } from '../../components/plants/plantsHelpers';
 import WizardProgressDots from '../../components/plants/WizardProgressDots';
 import WizardFooter from '../../components/plants/WizardFooter';
-import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewCard, ReviewRow } from '../../design-system';
+import WizardShell from '../../components/shared/WizardShell';
+import { AnimatedGroup, AnimatedItem, AnimatedSuccess, ReviewHeader, ReviewSection, ReviewInfoList, ReviewInfoRow } from '../../design-system';
 
 const COLOR = '#9C27B0';
 const STEPS = 4;
@@ -28,11 +29,10 @@ const getFertilizantes = (aditives) => {
 const NuevoSuplemento = () => {
   const theme = useTheme();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { userData } = useStore();
+  const [searchParams] = useSearchParams();
+  const userData = useUserDataSlices('plants');
 
-  const plantId = checkSearch(location.search);
-  const dateParam = new URLSearchParams(location.search).get('date') || '';
+  const plantId = searchParams.get('plantId') || '';
 
   const [step, setStep] = useState(0);
   const [selectedPlantIds, setSelectedPlantIds] = useState(new Set(plantId ? [plantId] : []));
@@ -42,11 +42,15 @@ const NuevoSuplemento = () => {
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [snack, setSnack] = useState('');
 
-  const activePlants = userData?.plants?.active
-    ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
-    : [];
+  const activePlants = useMemo(
+    () => (userData?.plants?.active
+      ? Object.entries(userData.plants.active).map(([id, p]) => ({ id, ...p }))
+      : []),
+    [userData?.plants?.active]
+  );
 
   const filteredPlants = useMemo(() => getAmbientPlants(activePlants, plantId), [activePlants, plantId]);
+  const selectedPlants = activePlants.filter((p) => selectedPlantIds.has(p.id));
 
   const fertilizantes = getFertilizantes(userData?.plants?.aditives);
 
@@ -82,17 +86,15 @@ const NuevoSuplemento = () => {
     if (!selectedPlantIds.size || !selectedAditives.length) return;
     setSubmitting(true);
     try {
-      const date = dateParam || getDate();
+      // La fecha del suplemento es siempre hoy: este wizard no tiene un paso
+      // de revisión con selector de fecha.
+      const date = getDate();
       const data = {
         date,
         aditives: selectedAditives.map((a) => ({ name: a.name, dosis: a.dosis })),
         notes: notes.trim() || '',
       };
-      const promises = [];
-      for (const id of selectedPlantIds) {
-        promises.push(addPlantActivity(id, 'irrigations', data));
-      }
-      await Promise.all(promises);
+      await addPlantActivities(Array.from(selectedPlantIds), 'irrigations', data);
       setSavedSnapshot({ aditives: selectedAditives, notes, plantCount: selectedPlantIds.size });
     } catch {
       setSnack('Error al guardar');
@@ -131,7 +133,13 @@ const NuevoSuplemento = () => {
   };
 
   return (
-    <Box sx={{ position: 'fixed', inset: 0, bgcolor: 'background.default', userSelect: 'none', display: 'flex', flexDirection: 'column', zIndex: theme.zIndex.modal }}>
+    <WizardShell busy={submitting} bare onBack={!savedSnapshot && step > 0 ? goBack : undefined} onClose={() => navigate(-1)} onEnter={savedSnapshot ? undefined : () => {
+      if (step < STEPS - 1) {
+        if (step === 0 && !selectedPlantIds.size) return;
+        if (step === 1 && !selectedAditives.length) return;
+        goNext();
+      } else if (selectedPlantIds.size && selectedAditives.length) handleSubmit();
+    }}>
       {savedSnapshot ? (
         renderSuccess()
       ) : (
@@ -169,6 +177,7 @@ const NuevoSuplemento = () => {
               <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 1 }}>
                 {fertilizantes.filter((a) => !selectedAditives.find((s) => s.id === a.id)).map((a) => (
                   <Chip key={a.id} icon={<AddIcon sx={{ fontSize: 14 }} />} label={a.name} onClick={() => handleAddAditive(a.id)} variant="outlined" size="small"
+                    data-wizard-list-item=""
                     sx={{ fontWeight: 500, '&:hover': { borderColor: COLOR } }} />
                 ))}
               </Box>
@@ -190,20 +199,43 @@ const NuevoSuplemento = () => {
         )}
 
         {step === 3 && (
-          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <AnimatedItem><Typography variant="h6" sx={{ fontWeight: 700, textAlign: 'center' }}>Revisar</Typography></AnimatedItem>
-            <AnimatedItem><ReviewCard color={COLOR}>
-              <ReviewRow label="Suplementos" value={selectedAditives.length} />
-              {selectedAditives.map((a, i) => (
-                <ReviewRow key={i} label={a.name} value={a.dosis} color="text.secondary" />
-              ))}
-              {notes && (
-                <ReviewRow label="Nota">
-                  <Typography variant="body2" sx={{ fontWeight: 500, textAlign: 'right' }}>{notes}</Typography>
-                </ReviewRow>
-              )}
-              <ReviewRow label="Plantas" value={selectedPlantIds.size} />
-            </ReviewCard></AnimatedItem>
+          <AnimatedGroup sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <AnimatedItem><ReviewHeader /></AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label={`PLANTAS · ${selectedPlants.length}`}>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {selectedPlants.map((p) => (
+                    <Chip
+                      key={p.id}
+                      label={p.name}
+                      size="small"
+                      sx={{ bgcolor: alpha(COLOR, 0.1), color: COLOR, fontWeight: 600 }}
+                    />
+                  ))}
+                </Box>
+              </ReviewSection>
+            </AnimatedItem>
+
+            <AnimatedItem>
+              <ReviewSection label={`SUPLEMENTOS · ${selectedAditives.length}`}>
+                <ReviewInfoList>
+                  {selectedAditives.map((a, i) => (
+                    <ReviewInfoRow key={i} label={a.name} value={a.dosis || '—'} />
+                  ))}
+                </ReviewInfoList>
+              </ReviewSection>
+            </AnimatedItem>
+
+            {notes && (
+              <AnimatedItem>
+                <ReviewSection label="NOTA">
+                  <Box sx={{ px: 2, py: 1.5, borderRadius: 2, border: `1px solid ${theme.palette.divider}` }}>
+                    <Typography variant="body2">{notes}</Typography>
+                  </Box>
+                </ReviewSection>
+              </AnimatedItem>
+            )}
           </AnimatedGroup>
         )}
       </Box>
@@ -219,7 +251,7 @@ const NuevoSuplemento = () => {
       </Snackbar>
         </>
       )}
-    </Box>
+    </WizardShell>
   );
 };
 
