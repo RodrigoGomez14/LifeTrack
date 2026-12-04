@@ -37,6 +37,14 @@ jest.mock('../../hooks/useUserDataSlices', () => {
   };
 });
 
+const resetMockPlants = () => {
+  Object.entries({ p1: 'Planta 1', p2: 'Planta 2', p3: 'Planta 3', p4: 'Planta 4' })
+    .forEach(([id, name]) => { mockActivePlants[id].name = name; });
+  Object.values(mockActivePlants).forEach((plant) => {
+    delete plant.images;
+  });
+};
+
 const renderWizard = (plantId = 'p4') => render(
   <MemoryRouter initialEntries={[`/plantas/foto?plantId=${plantId}`]}>
     <NewPhoto />
@@ -63,9 +71,21 @@ describe('NewPhoto — orden de fotos del ambiente', () => {
     blobToDataUrl.mockClear();
     compressPhoto.mockResolvedValue({ full: { size: 10 }, thumb: { size: 2 } });
     blobToDataUrl.mockResolvedValue('data:image/jpeg;base64,preview');
-    Object.values(mockActivePlants).forEach((plant) => {
-      delete plant.images;
-    });
+    resetMockPlants();
+  });
+
+  it('muestra todas las plantas aunque una de otra tanda comparta el número final', () => {
+    // La planta 4 del mock pasa a llamarse "Otra 2": comparte el número con la
+    // planta 2 y deja libre el lugar 4. El wizard debe mostrarla igual y usar el
+    // hueco para que no desaparezca.
+    mockActivePlants.p4.name = 'Otra 2';
+
+    renderWizard('p4');
+
+    expect(
+      screen.getAllByRole('checkbox').map((card) => card.getAttribute('aria-label'))
+    ).toEqual(['Planta 3', 'Otra 2', 'Planta 2', 'Planta 1']);
+    expect(screen.queryByText('Sin planta')).not.toBeInTheDocument();
   });
 
   it('sin fotos de hoy arranca por la primera del orden, aunque se entre desde otra planta', () => {

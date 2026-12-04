@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -25,14 +26,21 @@ const PhotoOrderDialog = ({ open, ambiente, plants = [], onClose, onSave }) => {
   const [ordered, setOrdered] = useState([]);
   const [saving, setSaving] = useState(false);
 
-  const plantsByNumber = useMemo(() => {
+  const numberCounts = useMemo(() => {
     const map = new Map();
     plants.forEach((plant) => {
       const number = getPlantNumber(plant);
-      if (number !== null && !map.has(number)) map.set(number, plant);
+      if (number !== null) map.set(number, (map.get(number) || 0) + 1);
     });
     return map;
   }, [plants]);
+
+  const duplicateNumbers = useMemo(
+    () => [...numberCounts.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([number, count]) => ({ number, count })),
+    [numberCounts]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -76,6 +84,16 @@ const PhotoOrderDialog = ({ open, ambiente, plants = [], onClose, onSave }) => {
           números que hoy no tienen planta quedan desactivados y se saltean.
         </Typography>
 
+        {duplicateNumbers.length > 0 && (
+          <Alert severity="info" sx={{ mb: 2, borderRadius: 2 }}>
+            {duplicateNumbers.length === 1
+              ? `Hay ${duplicateNumbers[0].count} plantas que terminan en ${duplicateNumbers[0].number}.`
+              : 'Hay varios números repetidos entre las plantas del ambiente.'}{' '}
+            El wizard las muestra a todas; la que no entra en el orden completa
+            el primer lugar libre.
+          </Alert>
+        )}
+
         {ordered.length === 0 ? (
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3 }}>
             Este ambiente no tiene plantas activas.
@@ -83,7 +101,7 @@ const PhotoOrderDialog = ({ open, ambiente, plants = [], onClose, onSave }) => {
         ) : (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
             {ordered.map((number, index) => {
-              const active = plantsByNumber.has(number);
+              const active = numberCounts.has(number);
               return (
                 <Box
                   key={number}

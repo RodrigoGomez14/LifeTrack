@@ -1264,32 +1264,65 @@ export function getPhotoOrderPositions(ambiente, plants) {
 }
 
 // Entradas del orden para el wizard de fotos: una por cada número de la
-// secuencia, con `plant: null` cuando ese número no existe hoy. Las plantas sin
-// número quedan al final para no perderlas.
+// secuencia, con `plant: null` cuando ese número no existe hoy.
+//
+// Un número puede estar repetido cuando se mezclan tandas y sus nombres no
+// coinciden con el lugar físico. En ese caso no se descarta ninguna planta:
+// - La candidata del grupo con más hermanas en el ambiente se queda con el
+//   número (la tanda original suele tener más plantas que la recién sumada).
+// - Las plantas que no entran en su número (repetidas o sin número) completan
+//   primero los lugares vacíos antes de mostrar un placeholder.
+// - Si todavía sobran plantas, se agregan al final para que siempre se puedan
+//   fotografiar.
 export function getPhotoOrderEntries(plants, ambiente) {
   const list = plants || [];
-  const byNumber = new Map();
-  const unnumbered = [];
+  const candidatesByNumber = new Map();
+  const baseNameCounts = new Map();
+
   list.forEach((plant) => {
+    const baseName = getBaseName(plant?.name);
+    baseNameCounts.set(baseName, (baseNameCounts.get(baseName) || 0) + 1);
+
     const number = getPlantNumber(plant);
-    if (number === null) {
-      unnumbered.push(plant);
-      return;
-    }
-    if (!byNumber.has(number)) byNumber.set(number, plant);
+    if (number === null) return;
+    if (!candidatesByNumber.has(number)) candidatesByNumber.set(number, []);
+    candidatesByNumber.get(number).push(plant);
   });
 
-  const entries = getPhotoOrderPositions(ambiente, list).map((number) => ({
-    number,
-    plant: byNumber.get(number) || null,
-  }));
-  return entries.concat(unnumbered.map((plant) => ({ number: null, plant })));
+  const usedIds = new Set();
+  const entries = getPhotoOrderPositions(ambiente, list).map((number) => {
+    const candidates = candidatesByNumber.get(number) || [];
+    // Ante un número repetido gana la planta cuyo nombre base tiene más
+    // hermanas en el ambiente; si empatan, la primera de la lista.
+    const plant = candidates.reduce((best, candidate) => {
+      if (usedIds.has(candidate.id)) return best;
+      if (!best) return candidate;
+      const candidateCount = baseNameCounts.get(getBaseName(candidate?.name)) || 0;
+      const bestCount = baseNameCounts.get(getBaseName(best?.name)) || 0;
+      return candidateCount > bestCount ? candidate : best;
+    }, null);
+
+    if (plant) usedIds.add(plant.id);
+    return { number, plant };
+  });
+
+  // Las plantas que no quedaron en su número (duplicadas o sin número) ocupan
+  // los huecos antes de que el wizard muestre "Sin planta".
+  const leftovers = list.filter((plant) => !usedIds.has(plant.id));
+  entries.forEach((entry) => {
+    if (entry.plant || leftovers.length === 0) return;
+    const plant = leftovers.shift();
+    usedIds.add(plant.id);
+    entry.plant = plant;
+  });
+
+  return entries.concat(leftovers.map((plant) => ({ number: null, plant })));
 }
 
 // Plantas en el orden en que las recorre el wizard de fotos. Se busca cada
 // número en las plantas actuales: los números sin planta (por ejemplo, la 4
-// cuando hoy hay 3) simplemente se saltean. Las plantas sin número quedan al
-// final para no perderlas.
+// cuando hoy hay 3) simplemente se saltean. Las plantas con número repetido o
+// sin número se conservan (ver getPhotoOrderEntries).
 export function getPhotoOrderPlants(plants, ambiente) {
   return getPhotoOrderEntries(plants, ambiente)
     .map((entry) => entry.plant)

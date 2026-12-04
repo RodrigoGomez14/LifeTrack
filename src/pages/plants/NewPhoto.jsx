@@ -119,8 +119,9 @@ const NewPhoto = () => {
     ? ambientes[originPlant.ambienteId] || null
     : null;
 
-  // Paso 1: mismas posiciones que el orden de fotos, incluyendo una fila
-  // desactivada para el número que hoy no tiene planta.
+  // Paso 1: mismas posiciones que el orden de fotos. Las plantas con número
+  // repetido no se descartan: completan los lugares libres antes de que quede
+  // una fila desactivada para el número que hoy no tiene planta.
   const photoPlantEntries = useMemo(
     () => (ambiente
       ? getPhotoOrderEntries(filteredPlants, ambiente)

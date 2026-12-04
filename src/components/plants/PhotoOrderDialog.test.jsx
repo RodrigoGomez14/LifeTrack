@@ -67,4 +67,18 @@ describe('PhotoOrderDialog', () => {
 
     expect(orderNumbers()).toEqual(['1', '2', '3', '4']);
   });
+
+  it('avisa cuando dos plantas comparten el número final', () => {
+    setup({
+      number: '4',
+      list: [
+        plants[0],
+        plants[1],
+        plants[2],
+        { id: 'p9', name: 'Otra 2', etapa: 'Vegetativo', potVolume: 3 },
+      ],
+    });
+
+    expect(screen.getByText(/terminan en 2/)).toBeInTheDocument();
+  });
 });

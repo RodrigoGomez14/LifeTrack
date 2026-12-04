@@ -1218,6 +1218,52 @@ describe('orden de fotos por ambiente', () => {
     expect(entries.map((entry) => entry.plant?.id || null)).toEqual([null, 'p3', 'p2', 'p1']);
   });
 
+  it('no pierde plantas con el mismo número y completa el hueco con la sobrante', () => {
+    // Tres plantas del grupo original (1, 2, 3) + una de otra tanda que también
+    // termina en 2. La base "planta" tiene más hermanas, así que conserva el 2;
+    // la de la otra tanda completa el lugar 4 que quedó libre.
+    const withReplacement = [
+      group[0],
+      group[1],
+      group[2],
+      { id: 'p9', name: 'Otra 2', potVolume: 3 },
+    ];
+
+    const entries = getPhotoOrderEntries(withReplacement, ambiente4);
+
+    expect(entries.map((entry) => entry.number)).toEqual([3, 4, 2, 1]);
+    expect(entries.map((entry) => entry.plant?.id || null)).toEqual(['p3', 'p9', 'p2', 'p1']);
+    expect(ids(getPhotoOrderPlants(withReplacement, ambiente4))).toEqual(['p3', 'p9', 'p2', 'p1']);
+  });
+
+  it('conserva las dos plantas aunque compartan número y nombre completo', () => {
+    const duplicated = [
+      group[0],
+      group[1],
+      group[2],
+      { id: 'p2b', name: 'Planta 2', potVolume: 3 },
+    ];
+
+    const entries = getPhotoOrderEntries(duplicated, ambiente4);
+
+    expect(entries).toHaveLength(4);
+    expect(entries.every((entry) => entry.plant)).toBe(true);
+    expect(entries.map((entry) => entry.plant.id).sort()).toEqual(['p1', 'p2', 'p2b', 'p3']);
+  });
+
+  it('agrega al final las plantas que no entran en los 4 lugares', () => {
+    const fivePlants = [
+      ...group,
+      { id: 'p9', name: 'Otra 2', potVolume: 3 },
+    ];
+
+    const entries = getPhotoOrderEntries(fivePlants, ambiente4);
+
+    expect(entries).toHaveLength(5);
+    expect(entries.map((entry) => entry.number)).toEqual([3, 4, 2, 1, null]);
+    expect(entries[4].plant.id).toBe('p9');
+  });
+
   it('respeta el orden guardado con posiciones', () => {
     const ambiente = { ...ambiente3, photoOrder: [1, 2, 3, 4] };
 
